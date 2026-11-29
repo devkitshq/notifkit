@@ -281,6 +281,7 @@ describe("EnricherWorker", () => {
           [
             { channel: "slack", target: "U12345", enabled: true },
             { channel: "webhook", target: "https://hook.site/test", enabled: true },
+            { channel: "teams", target: "https://x.logic.azure.com/workflows/a", enabled: true },
           ],
         ],
       ]),
@@ -296,7 +297,7 @@ describe("EnricherWorker", () => {
         payload: {
           projectId: "123e4567-e89b-12d3-a456-426614174000",
           target: { type: "user", userId: "usr-1" },
-          channels: ["slack", "webhook"],
+          channels: ["slack", "webhook", "teams"],
           templateId: "welcome_alert",
         },
       },
@@ -309,5 +310,7 @@ describe("EnricherWorker", () => {
     const channels = publishedEvents.map((e: any) => e.payload.channel);
     expect(channels).toContain("slack");
     expect(channels).toContain("webhook");
+    const teams = publishedEvents.find((e: any) => e.payload.channel === "teams");
+    expect(teams.payload.recipient.teams).toBe("https://x.logic.azure.com/workflows/a");
   });
 });

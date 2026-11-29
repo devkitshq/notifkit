@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { TelegramTransport } from "../../packages/provider-telegram/src/index.js";
 import { DiscordTransport } from "../../packages/provider-discord/src/index.js";
 import { SlackTransport } from "../../packages/provider-slack/src/index.js";
+import { TeamsTransport } from "../../packages/provider-teams/src/index.js";
 import { WhatsAppTransport } from "../../packages/provider-whatsapp/src/index.js";
 import { ResendTransport } from "../../packages/provider-resend/src/index.js";
 import { TwilioTransport } from "../../packages/provider-twilio/src/index.js";
@@ -180,6 +181,50 @@ describe("DiscordTransport", () => {
     });
     net.on("discord.com", () => ({ status: 500, text: "oops" }));
     expect(await d.send(task({ destination: hook }))).toMatchObject({
+      success: false,
+      invalidToken: false,
+    });
+  });
+});
+
+// ─── Teams ──────────────────────────────────────────────────────────────────
+
+describe("TeamsTransport", () => {
+  const t = new TeamsTransport();
+  const host = "prod-01.westus.logic.azure.com";
+  const hook = `https://${host}/workflows/abc/triggers/manual/paths/invoke?sig=s`;
+
+  it("posts an Adaptive Card to the workflow", async () => {
+    net.on(host, () => ({ status: 202, text: "" }));
+    const r = await t.send(
+      task({ destination: hook, content: { subject: "Deploy", text: "done" } }),
+    );
+    expect(r).toEqual({ success: true, providerMessageId: "" });
+    expect(net.requests[0]!.path).toBe("/workflows/abc/triggers/manual/paths/invoke?sig=s");
+    expect(net.requests[0]!.json().attachments[0].content.body).toEqual([
+      { type: "TextBlock", text: "Deploy", weight: "Bolder", wrap: true },
+      { type: "TextBlock", text: "done", wrap: true },
+    ]);
+  });
+
+  it("refuses to post anywhere but Power Automate", async () => {
+    for (const bad of [`http://${host}/workflows/abc`, "https://evil.com/workflows/abc"]) {
+      expect(await t.send(task({ destination: bad }))).toMatchObject({
+        success: false,
+        invalidToken: true,
+      });
+    }
+    expect(net.requests).toEqual([]);
+  });
+
+  it("marks a deleted workflow dead and a server error retryable", async () => {
+    net.on(host, () => ({ status: 404, text: "WorkflowNotFound" }));
+    expect(await t.send(task({ destination: hook }))).toMatchObject({
+      success: false,
+      invalidToken: true,
+    });
+    net.on(host, () => ({ status: 500, text: "oops" }));
+    expect(await t.send(task({ destination: hook }))).toMatchObject({
       success: false,
       invalidToken: false,
     });

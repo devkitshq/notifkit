@@ -2149,6 +2149,171 @@ describe("DiscordTransport (Discord Provider)", () => {
   });
 });
 
+// ─── Teams ───────────────────────────────────────────────────────────────────
+
+import { TeamsTransport } from "../packages/provider-teams/src/index.js";
+
+const TEAMS_URL =
+  "https://default1234.12.environment.api.powerplatform.com/powerautomate/automations/direct/workflows/abc/triggers/manual/paths/invoke?api-version=1&sig=s";
+
+function teamsTask(overrides: Record<string, unknown> = {}): any {
+  return {
+    taskId: "task-uuid-teams-1",
+    destination: TEAMS_URL,
+    renderedContent: { content: { subject: "Deploy", body: "shipped" } },
+    ...overrides,
+  };
+}
+
+describe("TeamsTransport (Teams Provider)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("registers against the teams channel", () => {
+    expect(new TeamsTransport().channel).toBe("teams");
+  });
+
+  it("defaults to four requests a second and takes an override", () => {
+    expect(new TeamsTransport().limits).toEqual({ limit: 4, windowSeconds: 1 });
+    expect(new TeamsTransport({ limits: { limit: 1, windowSeconds: 2 } }).limits).toEqual({
+      limit: 1,
+      windowSeconds: 2,
+    });
+  });
+
+  it("prefers content.text over content.body", async () => {
+    const fetchMock = stubDiscord("", 202);
+
+    await new TeamsTransport().send(
+      teamsTask({ renderedContent: { content: { text: "from text", body: "from body" } } }),
+    );
+
+    expect(discordBody(fetchMock).attachments[0].content.body[0].text).toBe("from text");
+  });
+
+  it("cancels the request when delivery aborts the send", async () => {
+    stubSlowFetch({ ok: true, status: 202, text: async () => "" });
+
+    const result = await new TeamsTransport().send(teamsTask({ signal: timeoutSignal() }));
+
+    expect(result).toEqual({ success: false, error: "Transport timeout after 20ms" });
+  });
+
+  it("posts an Adaptive Card message with a bold subject and an empty provider id", async () => {
+    const fetchMock = stubDiscord("", 202);
+
+    const result = await new TeamsTransport().send(teamsTask());
+
+    expect(String(fetchMock.mock.calls[0]![0])).toBe(TEAMS_URL);
+    expect(discordBody(fetchMock)).toEqual({
+      type: "message",
+      attachments: [
+        {
+          contentType: "application/vnd.microsoft.card.adaptive",
+          content: {
+            type: "AdaptiveCard",
+            version: "1.4",
+            body: [
+              { type: "TextBlock", text: "Deploy", weight: "Bolder", wrap: true },
+              { type: "TextBlock", text: "shipped", wrap: true },
+            ],
+          },
+        },
+      ],
+    });
+    expect(result).toEqual({ success: true, providerMessageId: "" });
+  });
+
+  it("leaves out the subject block when the template has no subject", async () => {
+    const fetchMock = stubDiscord("", 202);
+
+    await new TeamsTransport().send(teamsTask({ renderedContent: { content: { text: "hi" } } }));
+
+    expect(discordBody(fetchMock).attachments[0].content.body).toEqual([
+      { type: "TextBlock", text: "hi", wrap: true },
+    ]);
+  });
+
+  it("sends a template's own card as is", async () => {
+    const fetchMock = stubDiscord("", 202);
+    const card = { type: "AdaptiveCard", version: "1.5", body: [{ type: "Image", url: "x" }] };
+
+    await new TeamsTransport().send(
+      teamsTask({ renderedContent: { content: { body: "ignored", card } } }),
+    );
+
+    expect(discordBody(fetchMock).attachments[0].content).toEqual(card);
+  });
+
+  it.each([
+    ["https://prod-01.westus.logic.azure.com/workflows/abc/triggers/manual/paths/invoke"],
+    ["https://prod-01.usgovarizona.logic.azure.us/workflows/abc"],
+  ])("accepts Workflows host %s", async (goodUrl) => {
+    const fetchMock = stubDiscord("", 202);
+
+    const result = await new TeamsTransport().send(teamsTask({ destination: goodUrl }));
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result.success).toBe(true);
+  });
+
+  it.each([
+    ["http://prod-01.westus.logic.azure.com/workflows/abc"],
+    ["http://169.254.169.254/latest/meta-data"],
+    ["https://attacker.example.com/workflows/abc"],
+    ["https://logic.azure.com.attacker.example.com/workflows/abc"],
+    ["https://contoso.webhook.office.com/webhookb2/legacy-connector"],
+  ])("rejects %s without dispatching fetch (SSRF protection)", async (badUrl) => {
+    const fetchMock = stubDiscord("", 202);
+
+    const result = await new TeamsTransport().send(teamsTask({ destination: badUrl }));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ success: false, invalidToken: true, retryable: false });
+    expect(result.error).toContain("Invalid Teams webhook URL");
+  });
+
+  it("fails without reaching Teams when the task carries no destination", async () => {
+    const fetchMock = stubDiscord("", 202);
+
+    const result = await new TeamsTransport().send(teamsTask({ destination: undefined }));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ success: false, retryable: false });
+  });
+
+  it.each([
+    [404, true, false],
+    [400, false, false],
+    [429, false, undefined],
+    [500, false, undefined],
+  ])(
+    "classifies a %i response as dead=%s, retryable=%s",
+    async (status, invalidToken, retryable) => {
+      stubDiscord("nope", status);
+
+      const result = await new TeamsTransport().send(teamsTask());
+
+      expect(result).toEqual({
+        success: false,
+        invalidToken,
+        ...(retryable === false ? { retryable } : {}),
+        ...(status === 429 ? { throttled: true } : {}),
+        error: `Teams webhook error ${status}: nope`,
+      });
+    },
+  );
+
+  it("reports a transport-level failure as retryable", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("socket hang up")));
+
+    const result = await new TeamsTransport().send(teamsTask());
+
+    expect(result).toEqual({ success: false, error: "socket hang up" });
+  });
+});
+
 // ─── ntfy ────────────────────────────────────────────────────────────────────
 
 import { NtfyTransport } from "../packages/provider-ntfy/src/index.js";

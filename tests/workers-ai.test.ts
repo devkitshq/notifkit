@@ -265,6 +265,32 @@ describe("AiWorker Edge Cases", () => {
     expect(published.payload.destination).toBe("token_abc123");
   });
 
+  it("should forward the recipient's teams webhook URL as destination on the teams channel", async () => {
+    const hook = "https://prod-01.westus.logic.azure.com/workflows/abc";
+    const msg: StreamMessage = {
+      id: "1",
+      event: buildStreamEvent(
+        "notification.ai_pending",
+        {
+          projectId: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+          enrichedEventId: "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22",
+          recipientId: "usr1",
+          channel: "teams",
+          priority: "normal",
+          recipient: { id: "usr1", teams: hook, preferences: {} },
+          aiPrompts: { test: "p1" },
+          templateVariables: {},
+        } as any,
+        "test",
+        "trace",
+      ) as any,
+    };
+
+    await worker.process(msg);
+    const published = mockOutboundProducers.normal.publish.mock.calls[0]![0];
+    expect(published.payload.destination).toBe(hook);
+  });
+
   describe("isRetryableAiError", () => {
     it("should return false for PermanentAiError", () => {
       expect(isRetryableAiError(new PermanentAiError("fail"))).toBe(false);

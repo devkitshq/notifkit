@@ -41,8 +41,12 @@ jobs:
       - name: Typecheck workspace packages
         run: npm run typecheck:workspaces
 
+      # Typed lint builds one program per tsconfig; with the dashboard's deps
+      # installed it passes node's default ~4 GB heap.
       - name: Lint
         run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
 
       # ubuntu-latest ships Docker, so the testcontainers suites run here even
       # though they cannot locally. This is the only place the real coverage
