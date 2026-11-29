@@ -2174,6 +2174,32 @@ describe("TeamsTransport (Teams Provider)", () => {
     expect(new TeamsTransport().channel).toBe("teams");
   });
 
+  it("defaults to four requests a second and takes an override", () => {
+    expect(new TeamsTransport().limits).toEqual({ limit: 4, windowSeconds: 1 });
+    expect(new TeamsTransport({ limits: { limit: 1, windowSeconds: 2 } }).limits).toEqual({
+      limit: 1,
+      windowSeconds: 2,
+    });
+  });
+
+  it("prefers content.text over content.body", async () => {
+    const fetchMock = stubDiscord("", 202);
+
+    await new TeamsTransport().send(
+      teamsTask({ renderedContent: { content: { text: "from text", body: "from body" } } }),
+    );
+
+    expect(discordBody(fetchMock).attachments[0].content.body[0].text).toBe("from text");
+  });
+
+  it("cancels the request when delivery aborts the send", async () => {
+    stubSlowFetch({ ok: true, status: 202, text: async () => "" });
+
+    const result = await new TeamsTransport().send(teamsTask({ signal: timeoutSignal() }));
+
+    expect(result).toEqual({ success: false, error: "Transport timeout after 20ms" });
+  });
+
   it("posts an Adaptive Card message with a bold subject and an empty provider id", async () => {
     const fetchMock = stubDiscord("", 202);
 
