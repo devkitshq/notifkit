@@ -6,7 +6,7 @@
  * when one falls behind its workspace package.json.
  */
 
-export const NOTIFKIT_VERSION = "0.1.15";
+export const NOTIFKIT_VERSION = "0.1.26";
 
 export type ProviderId =
   | "console"
@@ -20,6 +20,7 @@ export type ProviderId =
   | "onesignal"
   | "slack"
   | "discord"
+  | "teams"
   | "telegram"
   | "whatsapp";
 
@@ -36,7 +37,7 @@ export interface ProviderSpec {
   packageName: string;
   version: string;
   className: string;
-  channel: "push" | "email" | "sms" | "slack" | "discord" | "telegram" | "whatsapp";
+  channel: "push" | "email" | "sms" | "slack" | "discord" | "teams" | "telegram" | "whatsapp";
   /** Constructor argument, as source, indented for server.ts. */
   options: string;
   /** Credentials and settings the transport reads. */
@@ -263,6 +264,21 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     target: {
       env: "TO_DISCORD_WEBHOOK_URL",
       comment: "Webhook URL, from Server Settings > Integrations > Webhooks",
+    },
+    content: `{ subject: "Welcome, {{name}}!", text: "Your notifkit app is working." }`,
+  },
+  teams: {
+    id: "teams",
+    label: "Microsoft Teams (Workflows webhook)",
+    packageName: "@notifkit/provider-teams",
+    version: "0.1.1",
+    className: "TeamsTransport",
+    channel: "teams",
+    options: "",
+    env: [],
+    target: {
+      env: "TO_TEAMS_WEBHOOK_URL",
+      comment: "Webhook URL, from a Teams Workflows 'Send webhook alerts to a channel' flow",
     },
     content: `{ subject: "Welcome, {{name}}!", text: "Your notifkit app is working." }`,
   },
