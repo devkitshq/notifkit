@@ -10,10 +10,6 @@ Self-hosted notification infrastructure for product notifications. One API call 
 
 [Documentation](https://notifkit.dev/docs/) · [Quickstart](https://notifkit.dev/docs/quickstart.html) · [Examples](https://notifkit.dev/docs/examples.html) · [Production support](#production-support) · [notifkit.dev](https://notifkit.dev)
 
-https://github.com/user-attachments/assets/5979d2fb-7db0-4138-9267-8dc4930116a5
-
-(what it does)
-
 </div>
 
 Like Knock or Courier, except it runs on the PostgreSQL and Redis you already have, your workflows live in your code, and there is no per-message bill.
