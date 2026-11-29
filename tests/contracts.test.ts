@@ -97,6 +97,8 @@ describe("End-to-End Contract Registry Tests", () => {
     expect(BatchAddContactsSchema.safeParse({ channel: "slack", target: "C0123" }).success).toBe(
       true,
     );
+    const teams = { channel: "teams", target: "https://x.logic.azure.com/workflows/abc" };
+    expect(AddUserSchema.safeParse({ id: "u1", contacts: [teams] }).success).toBe(true);
   });
 
   it("rejects sms and whatsapp targets that are not E.164", () => {

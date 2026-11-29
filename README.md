@@ -105,6 +105,7 @@ Bring your own provider accounts. First-party packages:
 - [`@notifkit/provider-twilio`](./packages/provider-twilio): SMS via Twilio, with signature-verified delivery status callbacks
 - [`@notifkit/provider-vonage`](./packages/provider-vonage): SMS via the Vonage Messages API, with signature-verified status webhooks
 - [`@notifkit/provider-slack`](./packages/provider-slack): Slack messages via Incoming Webhooks or the Web API
+- [`@notifkit/provider-teams`](./packages/provider-teams): Microsoft Teams messages via a Workflows webhook
 - [`@notifkit/provider-telegram`](./packages/provider-telegram): messages via a Telegram bot
 - [`@notifkit/provider-discord`](./packages/provider-discord): messages via a Discord webhook
 - [`@notifkit/provider-whatsapp`](./packages/provider-whatsapp): messages via Meta's WhatsApp Cloud API
