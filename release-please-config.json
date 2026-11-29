@@ -42,6 +42,9 @@
     "packages/provider-smtp": {
       "package-name": "@notifkit/provider-smtp"
     },
+    "packages/provider-teams": {
+      "package-name": "@notifkit/provider-teams"
+    },
     "packages/provider-telegram": {
       "package-name": "@notifkit/provider-telegram"
     },
