@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7](https://github.com/devkitshq/notifkit/compare/create-notifkit-v0.1.6...create-notifkit-v0.1.7) (2026-11-29)
+
+
+### Features
+
+* **create-notifkit:** add teams provider ([3a6e660](https://github.com/devkitshq/notifkit/commit/3a6e6607854549f763b59fbf973ebfdf473412cd))
+
 ## [0.1.6](https://github.com/devkitshq/notifkit/compare/create-notifkit-v0.1.5...create-notifkit-v0.1.6) (2026-11-28)
 
 
