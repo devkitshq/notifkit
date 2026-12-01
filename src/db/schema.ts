@@ -362,6 +362,25 @@ export const deliveryOutbox = pgTable(
   }),
 );
 
+/** Messages delivered by the built-in in-app channel: each user's inbox. */
+export const inAppMessages = pgTable(
+  "in_app_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    taskId: varchar("task_id").notNull().unique(),
+    templateId: varchar("template_id"),
+    content: jsonb("content").notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    userTimeIdx: index("in_app_messages_user_time_idx").on(table.userId, table.createdAt, table.id),
+  }),
+);
+
 export const scheduledPayloads = pgTable("scheduled_payloads", {
   taskId: varchar("task_id").primaryKey(),
   payload: jsonb("payload").notNull(),

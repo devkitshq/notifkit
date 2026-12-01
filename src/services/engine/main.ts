@@ -40,6 +40,7 @@ import {
   LRUCache,
 } from "@/shared/index.js";
 import { TemplateCache } from "@/templates/index.js";
+import { withInbox } from "@/transport/in-app.js";
 import { buildUnsubscribeHeaders } from "@/unsubscribe/index.js";
 import { scheduleOrDispatch } from "./schedule-or-dispatch.js";
 import { startHealthReporter } from "@/workers/index.js";
@@ -377,7 +378,9 @@ export class EngineWorker extends BaseWorker {
               projectId: enriched.projectId,
               recipientId: enriched.recipientId,
             });
-      const activeContacts = allContacts.filter(
+      const reachable =
+        enriched.channel === "in-app" ? withInbox(allContacts, enriched.recipientId) : allContacts;
+      const activeContacts = reachable.filter(
         (c: any) => c.channel === enriched.channel && c.active,
       );
 

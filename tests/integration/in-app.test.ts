@@ -1,0 +1,217 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { randomUUID } from "node:crypto";
+import { useInfra, waitFor } from "./support/infra.js";
+import { RecordingTransport, apiClient, startNotifkit, type Api } from "./support/pipeline.js";
+import { transportRegistry } from "@/transport/index.js";
+
+describe("in-app inbox", () => {
+  const infra = useInfra();
+  let app: Awaited<ReturnType<typeof startNotifkit>>;
+  const email = new RecordingTransport("email", {
+    behaviour: (task) =>
+      task.destination?.startsWith("bounce")
+        ? { success: false, error: "mailbox unavailable", retryable: false }
+        : { success: true, providerMessageId: task.taskId },
+  });
+
+  beforeAll(async () => {
+    app = await startNotifkit(infra, {
+      providers: [email],
+      env: { RATE_LIMIT_PER_HOUR: "100000" },
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    await app?.stop();
+  }, 60_000);
+
+  async function project() {
+    const p = await app.project();
+    const res = await p.api("PUT", "/v1/templates", {
+      templates: [
+        {
+          id: "welcome",
+          channel: "in-app",
+          topic: "news",
+          content: { title: "Hi {{name}}", body: "Welcome, {{name}}", url: "/start" },
+        },
+      ],
+    });
+    expect(res.status).toBe(200);
+    return p;
+  }
+
+  async function addUser(api: Api, body: Record<string, unknown>) {
+    expect((await api("POST", "/v1/users", body)).status).toBe(201);
+  }
+
+  async function send(api: Api, user: string, name: string, extra: Record<string, unknown> = {}) {
+    const res = await api("POST", "/v1/notify", {
+      user,
+      template: "welcome",
+      data: { name },
+      channels: ["in-app"],
+      ...extra,
+    });
+    expect(res.status).toBe(202);
+  }
+
+  async function inbox(api: Api, user: string, query = "") {
+    return (await api("GET", `/v1/users/${user}/messages${query}`)).body;
+  }
+
+  async function inboxOf(api: Api, user: string, count: number) {
+    let body: any;
+    await waitFor(`${count} inbox messages`, async () => {
+      body = await inbox(api, user);
+      return body.messages?.length >= count;
+    });
+    return body;
+  }
+
+  it("stores the rendered message for a user with no in-app contact", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    await send(api, "u1", "Ada");
+
+    const { messages, unreadCount, nextCursor } = await inboxOf(api, "u1", 1);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      templateId: "welcome",
+      content: { title: "Hi Ada", body: "Welcome, Ada", url: "/start" },
+      readAt: null,
+    });
+    expect(messages[0].createdAt).toEqual(expect.any(String));
+    expect({ unreadCount, nextCursor }).toEqual({ unreadCount: 1, nextCursor: null });
+  });
+
+  it("pages newest first without repeating or skipping", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    for (const [i, name] of ["a", "b", "c"].entries()) {
+      await send(api, "u1", name);
+      await inboxOf(api, "u1", i + 1);
+    }
+
+    const first = await inbox(api, "u1", "?limit=2");
+    const second = await inbox(api, "u1", `?limit=2&cursor=${first.nextCursor}`);
+    const titles = [...first.messages, ...second.messages].map((m: any) => m.content.title);
+    expect(titles).toEqual(["Hi c", "Hi b", "Hi a"]);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it("marks one message read, then the rest", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    for (const name of ["a", "b", "c"]) await send(api, "u1", name);
+    const { messages } = await inboxOf(api, "u1", 3);
+
+    const path = `/v1/users/u1/messages/${messages[0].id}/read`;
+    const read = await api("POST", path);
+    expect(read.status).toBe(200);
+    // Reading it again keeps the first time.
+    expect((await api("POST", path)).body).toEqual(read.body);
+
+    const unread = await inbox(api, "u1", "?unread=true");
+    expect(unread.unreadCount).toBe(2);
+    expect(unread.messages.map((m: any) => m.id)).not.toContain(messages[0].id);
+
+    expect((await api("POST", "/v1/users/u1/messages/read")).body).toEqual({ updated: 2 });
+    const after = await inbox(api, "u1");
+    expect(after.unreadCount).toBe(0);
+    expect(after.messages.find((m: any) => m.id === messages[0].id).readAt).toBe(read.body.readAt);
+  });
+
+  it("keeps each user's and project's messages apart", async () => {
+    const a = await project();
+    const b = await project();
+    await addUser(a.api, { id: "u1" });
+    await addUser(a.api, { id: "u2" });
+    await addUser(b.api, { id: "u1" });
+    await send(a.api, "u1", "Ada");
+    const { messages } = await inboxOf(a.api, "u1", 1);
+
+    for (const [api, user] of [
+      [a.api, "u2"],
+      [b.api, "u1"],
+    ] as const) {
+      expect((await inbox(api, user)).messages).toEqual([]);
+      const one = await api("POST", `/v1/users/${user}/messages/${messages[0].id}/read`);
+      expect(one.status).toBe(404);
+      const all = await api("POST", `/v1/users/${user}/messages/read`);
+      expect(all.body).toEqual({ updated: 0 });
+    }
+    expect((await inbox(a.api, "u1")).unreadCount).toBe(1);
+  });
+
+  it("answers 404 for an unknown user or message", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    for (const [method, path, error] of [
+      ["GET", "/v1/users/nobody/messages", "user_not_found"],
+      ["POST", "/v1/users/nobody/messages/read", "user_not_found"],
+      ["POST", `/v1/users/u1/messages/${randomUUID()}/read`, "message_not_found"],
+      ["POST", "/v1/users/u1/messages/not-a-uuid/read", "message_not_found"],
+    ] as const) {
+      const res = await api(method, path);
+      expect([res.status, res.body.error]).toEqual([404, error]);
+    }
+  });
+
+  it("lets a read-only key list but not mark read", async () => {
+    const { id, api } = await project();
+    await addUser(api, { id: "u1" });
+    const key = await app.admin("POST", `/v1/projects/${id}/keys`, { role: "read_only" });
+    const readOnly = apiClient(app.baseUrl, key.body.apiKey);
+    expect((await readOnly("GET", "/v1/users/u1/messages")).status).toBe(200);
+    expect((await readOnly("POST", "/v1/users/u1/messages/read")).status).toBe(403);
+  });
+
+  it("is reached by fallback when an earlier channel fails", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1", email: "bounce@example.com" });
+    await send(api, "u1", "Ada", { channels: ["email", "in-app"], fallback: true });
+    expect((await inboxOf(api, "u1", 1)).messages[0].content.title).toBe("Hi Ada");
+  });
+
+  it("honours channel and topic opt-outs", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "channel", preferences: { channels: { "in-app": false } } });
+    await addUser(api, { id: "topic", preferences: { topics: { news: false } } });
+    await addUser(api, {
+      id: "contact",
+      contacts: [
+        { channel: "in-app", target: "contact", preferences: { topics: { news: false } } },
+      ],
+    });
+    await addUser(api, { id: "control" });
+    for (const user of ["channel", "topic", "contact", "control"]) await send(api, user, "Ada");
+
+    await inboxOf(api, "control", 1);
+    for (const user of ["channel", "topic", "contact"]) {
+      expect((await inbox(api, user)).messages).toEqual([]);
+    }
+  });
+
+  it("deletes messages with their user", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    await send(api, "u1", "Ada");
+    const { messages } = await inboxOf(api, "u1", 1);
+    expect((await api("DELETE", "/v1/users/u1")).status).toBe(204);
+    const rows = await infra.sql`SELECT 1 FROM in_app_messages WHERE id = ${messages[0].id}`;
+    expect(rows).toHaveLength(0);
+  });
+
+  // Last: the registry is process-wide and has no way to unregister.
+  it("leaves in-app sends to a registered provider", async () => {
+    const custom = new RecordingTransport("in-app");
+    transportRegistry.register(custom);
+    const { id, api } = await project();
+    await addUser(api, { id: "u1", contacts: [{ channel: "in-app", target: "device-1" }] });
+    await send(api, "u1", "Ada");
+    await waitFor("custom in-app send", async () => custom.for(id).length === 1);
+    expect(custom.for(id)[0]!.destination).toBe("device-1");
+    expect((await inbox(api, "u1")).messages).toEqual([]);
+  });
+});
