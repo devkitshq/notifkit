@@ -118,6 +118,19 @@ class MyTransport implements Transport {
 }
 ```
 
+## In-app messages
+
+The `in-app` channel needs no provider and no contact: notifkit stores each message, and your app fetches and displays it.
+
+```ts
+await notifkit.notify({ user: "usr_1", template: "welcome", channels: ["email", "in-app"] });
+
+const { messages, unreadCount } = await notifkit.getUserMessages("usr_1", { unread: true });
+await notifkit.markMessageRead("usr_1", messages[0].id);
+```
+
+Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/:messageId/read` and `POST /v1/users/:id/messages/read`. If you register your own `in-app` transport, it is used instead.
+
 ## Run it from your AI agent
 
 Connect the notifkit MCP server to Claude Code, Cursor, or any MCP client:

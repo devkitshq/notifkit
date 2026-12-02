@@ -15,6 +15,7 @@ import type {
   UserResponse,
   UserDetailResponse,
   UserProfileResponse,
+  InAppMessageRecord,
   WorkflowDefinitionRecord,
   WorkflowInstanceRecord,
   NotificationLogRecord,
@@ -448,6 +449,40 @@ export class NotifkitClient {
     preferences: Preferences,
   ): Promise<{ id: string; preferences: Preferences }> {
     return this.request(`/v1/users/${encodeURIComponent(id)}/preferences`, "PATCH", preferences);
+  }
+
+  // In-app Inbox
+
+  /** List a user's in-app messages, newest first, with their unread count. */
+  async getUserMessages(
+    userId: string,
+    options?: { limit?: number; cursor?: string; unread?: boolean },
+  ): Promise<{ messages: InAppMessageRecord[]; nextCursor: string | null; unreadCount: number }> {
+    const params = new URLSearchParams();
+    if (options?.limit) params.set("limit", options.limit.toString());
+    if (options?.cursor) params.set("cursor", options.cursor);
+    if (options?.unread) params.set("unread", "true");
+    const qs = params.toString();
+    return this.request(
+      `/v1/users/${encodeURIComponent(userId)}/messages${qs ? `?${qs}` : ""}`,
+      "GET",
+    );
+  }
+
+  /** Mark one in-app message read. Reading it again keeps the first time. */
+  async markMessageRead(
+    userId: string,
+    messageId: string,
+  ): Promise<{ id: string; readAt: string }> {
+    return this.request(
+      `/v1/users/${encodeURIComponent(userId)}/messages/${encodeURIComponent(messageId)}/read`,
+      "POST",
+    );
+  }
+
+  /** Mark every in-app message of a user read. */
+  async markAllMessagesRead(userId: string): Promise<{ updated: number }> {
+    return this.request(`/v1/users/${encodeURIComponent(userId)}/messages/read`, "POST");
   }
 
   // Templates Querying

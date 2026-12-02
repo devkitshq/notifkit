@@ -534,6 +534,26 @@ describe("NotifkitClient", () => {
       expect(callArgs(fetchMock).url).toBe("https://api.test/v1/users/usr_1/preferences");
     });
 
+    it("getUserMessages GETs the inbox with its filters", async () => {
+      const fetchMock = stubFetch({ messages: [], nextCursor: null, unreadCount: 0 });
+      await client().getUserMessages("a/b", { limit: 5, cursor: "c", unread: true });
+
+      expect(callArgs(fetchMock).url).toBe(
+        "https://api.test/v1/users/a%2Fb/messages?limit=5&cursor=c&unread=true",
+      );
+    });
+
+    it("markMessageRead and markAllMessagesRead POST to the inbox", async () => {
+      const fetchMock = stubFetch({});
+      await client().markMessageRead("usr_1", "msg_1");
+      await client().markAllMessagesRead("usr_1");
+
+      const [one, all] = [callArgs(fetchMock, 0), callArgs(fetchMock, 1)];
+      expect(one.url).toBe("https://api.test/v1/users/usr_1/messages/msg_1/read");
+      expect(all.url).toBe("https://api.test/v1/users/usr_1/messages/read");
+      expect([one.init.method, all.init.method]).toEqual(["POST", "POST"]);
+    });
+
     it("updateUserPreferences PATCHes /v1/users/:id/preferences", async () => {
       const fetchMock = stubFetch({ id: "usr_1", preferences: { channels: { email: false } } });
       await client().updateUserPreferences("usr_1", { channels: { email: false } });

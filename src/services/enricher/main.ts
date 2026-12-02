@@ -18,6 +18,7 @@ import {
 import { IdempotencyGuard } from "@/index.js";
 import { UserRepository, TemplateRepository, ContactRepository, dropCachedUsers } from "@/index.js";
 import { TemplateCache } from "@/templates/index.js";
+import { withInbox } from "@/transport/in-app.js";
 import { getPriorityBucket, globalEmitter, type WorkerOptions } from "@/shared/index.js";
 import { startHealthReporter } from "@/workers/index.js";
 import {
@@ -372,6 +373,7 @@ export class EnricherWorker extends BaseWorker {
       const channels: NotificationChannel[] =
         raw.channels && raw.channels.length > 0 ? raw.channels : ["email"];
       const isFallback = (raw as any).fallback === true;
+      const toInbox = channels.includes("in-app");
 
       const chunks = chunkArray(userIds, 500);
       const inline = raw.target.type === "user" ? this.inlineNext : null;
@@ -395,7 +397,8 @@ export class EnricherWorker extends BaseWorker {
         };
 
         for (const profile of profiles) {
-          const contacts = contactsByUser.get(profile.userId) ?? [];
+          const stored = contactsByUser.get(profile.userId) ?? [];
+          const contacts = toInbox ? withInbox(stored, profile.userId) : stored;
           // The user's addresses on a channel, minus those opted out of this template's topics.
           const usable = (channel: string) =>
             contacts.filter(

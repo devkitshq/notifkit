@@ -315,6 +315,17 @@ export interface UserDetailResponse extends UserResponse {
   logs: NotificationLogRecord[];
 }
 
+/** One message in a user's in-app inbox, as the API returns it. */
+export interface InAppMessageRecord {
+  id: string;
+  taskId: string;
+  templateId: string | null;
+  /** The rendered template content. */
+  content: Record<string, unknown>;
+  readAt: string | null;
+  createdAt: string;
+}
+
 export interface WorkflowDefinitionRecord {
   id: string;
   name: string;
