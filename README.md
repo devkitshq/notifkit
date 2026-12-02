@@ -143,9 +143,9 @@ To sign in, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` before starting the server, t
 
 Everything lives at **[notifkit.dev/docs](https://notifkit.dev/docs/)**: [concepts](https://notifkit.dev/docs/concepts.html), [routing and fallback](https://notifkit.dev/docs/guides/routing.html), [preferences](https://notifkit.dev/docs/guides/preferences.html), [workflows](https://notifkit.dev/docs/guides/workflows.html), [architecture](https://notifkit.dev/docs/architecture.html), [operations](https://notifkit.dev/docs/operations.html) and the [API reference](https://notifkit.dev/docs/reference.html).
 
-## Production support
+## Priority support
 
-Need help running notifkit in production? We can deploy it on your infrastructure, migrate your templates from Knock, Courier, Novu or your custom engine, and give you priority support. Email [contact@devkitshq.com](mailto:contact@devkitshq.com?subject=notifkit%20production%20support).
+Need help running notifkit in production? We can deploy it on your infrastructure, implement workflows for your business, and give you priority support. Email [contact@devkitshq.com](mailto:contact@devkitshq.com?subject=notifkit%20production%20support).
 
 ## Contributing
 
