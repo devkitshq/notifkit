@@ -94,6 +94,7 @@ Bring your own provider accounts. First-party packages:
 - [`@notifkit/provider-resend`](./packages/provider-resend): transactional email via Resend
 - [`@notifkit/provider-smtp`](./packages/provider-smtp): email through any SMTP server, via nodemailer
 - [`@notifkit/provider-ses`](./packages/provider-ses): email via AWS SES, with bounces and complaints through SNS
+- [`@notifkit/provider-mailgun`](./packages/provider-mailgun): email via Mailgun, with signature-verified delivery webhooks
 - [`@notifkit/provider-web-push`](./packages/provider-web-push): browser push notifications via Web Push (VAPID), without Firebase
 - [`@notifkit/provider-fcm`](./packages/provider-fcm): push notifications via Firebase Cloud Messaging
 - [`@notifkit/provider-ntfy`](./packages/provider-ntfy): push notifications to an ntfy topic, on ntfy.sh or a self-hosted server
