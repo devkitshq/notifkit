@@ -12,6 +12,7 @@ import { NtfyTransport } from "../../packages/provider-ntfy/src/index.js";
 import { ConsoleTransport } from "../../packages/provider-console/src/index.js";
 import { WebPushTransport } from "../../packages/provider-web-push/src/index.js";
 import { OneSignalTransport } from "../../packages/provider-onesignal/src/index.js";
+import { MailgunTransport } from "../../packages/provider-mailgun/src/index.js";
 import type { NotificationDispatchedPayload } from "@/contracts/index.js";
 import { startFakeInternet, type FakeInternet } from "./support/fake-internet.js";
 import { useInfra, waitFor } from "./support/infra.js";
@@ -1147,6 +1148,135 @@ describe("OneSignalTransport", () => {
   });
 });
 
+// ─── Mailgun ────────────────────────────────────────────────────────────────
+
+describe("MailgunTransport", () => {
+  const MAILGUN = "api.mailgun.net";
+  const DOMAIN = "sandbox0123456789abcdef.mailgun.org";
+  const mg = new MailgunTransport({
+    apiKey: "key-testkeytestkey",
+    domain: DOMAIN,
+    from: `Acme <postmaster@${DOMAIN}>`,
+  });
+  const mail = (overrides: Parameters<typeof task>[0] = {}) =>
+    task({
+      channel: "email",
+      destination: "ada@example.com",
+      content: {
+        subject: "Commande expédiée 📦",
+        text: "Votre commande n°9481 est en route.\nMerci <3",
+      },
+      ...overrides,
+    });
+  const queued = (id: string) => ({
+    json: { id: `<${id}@${DOMAIN}>`, message: "Queued. Thank you." },
+  });
+
+  it("sends the email form-encoded with basic auth, as Mailgun receives it", async () => {
+    net.on(MAILGUN, () => queued("20261203093000.0123456789abcdef"));
+    const headers = {
+      "List-Unsubscribe": "<https://notifkit.example/v1/unsubscribe?token=abc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    };
+
+    const r = await mg.send(
+      mail({ deliveryOptions: { maxAttempts: 3, timeoutMs: 2_000, headers } }),
+    );
+
+    expect(r).toEqual({
+      success: true,
+      providerMessageId: `20261203093000.0123456789abcdef@${DOMAIN}`,
+    });
+    const req = net.requests[0]!;
+    expect(req.method).toBe("POST");
+    expect(req.path).toBe(`/v3/${DOMAIN}/messages`);
+    expect(req.headers.authorization).toBe(
+      `Basic ${Buffer.from("api:key-testkeytestkey").toString("base64")}`,
+    );
+    expect(req.headers["content-type"]).toBe("application/x-www-form-urlencoded");
+    expect(Object.fromEntries(new URLSearchParams(req.body))).toEqual({
+      from: `Acme <postmaster@${DOMAIN}>`,
+      to: "ada@example.com",
+      subject: "Commande expédiée 📦",
+      text: "Votre commande n°9481 est en route.\nMerci <3",
+      html: "<p>Votre commande n°9481 est en route.<br>Merci &lt;3</p>",
+      "h:List-Unsubscribe": headers["List-Unsubscribe"],
+      "h:List-Unsubscribe-Post": headers["List-Unsubscribe-Post"],
+    });
+  });
+
+  it("sends to the EU region's API", async () => {
+    const eu = new MailgunTransport({
+      apiKey: "key-testkeytestkey",
+      domain: "mg.example.eu",
+      from: "Acme <no-reply@mg.example.eu>",
+      baseUrl: "https://api.eu.mailgun.net",
+    });
+    net.on("api.eu.mailgun.net", () => queued("eu-message"));
+
+    expect(await eu.send(mail())).toMatchObject({ success: true });
+    expect(net.requests[0]!.host).toBe("api.eu.mailgun.net");
+    expect(net.requests[0]!.path).toBe("/v3/mg.example.eu/messages");
+  });
+
+  it("flags an address Mailgun can't parse, but not one the sandbox may not send to", async () => {
+    net.on(MAILGUN, () => ({
+      status: 400,
+      json: { message: "to parameter is not a valid address. please check documentation" },
+    }));
+    expect(await mg.send(mail({ destination: "ada@example" }))).toMatchObject({
+      success: false,
+      invalidToken: true,
+      retryable: false,
+    });
+
+    net.on(MAILGUN, () => ({
+      status: 403,
+      json: {
+        message: `Domain ${DOMAIN} is not allowed to send: Free accounts are for test purposes only. Please upgrade or add the address to your authorized recipients.`,
+      },
+    }));
+    const refused = await mg.send(mail());
+    expect(refused).toMatchObject({ success: false, retryable: false });
+    expect(refused.invalidToken).toBeUndefined();
+  });
+
+  it("never sends to a destination that is not one address", async () => {
+    net.on(MAILGUN, () => queued("x"));
+    for (const bad of [
+      "ada@example.com, eve@example.com",
+      "Ada <ada@example.com>",
+      "ada@example.com\r\nBcc: eve@example.com",
+    ]) {
+      expect(await mg.send(mail({ destination: bad }))).toMatchObject({
+        success: false,
+        invalidToken: true,
+      });
+    }
+    expect(net.requests).toEqual([]);
+  });
+
+  it("does not follow a redirect, retries an outage, and gives up on a hung API within the task's timeout", async () => {
+    net.on(MAILGUN, (req) =>
+      req.method === "POST"
+        ? { status: 301, headers: { location: "https://api.eu.mailgun.net/v3/x/messages" } }
+        : queued("x"),
+    );
+    expect(await mg.send(mail())).toMatchObject({ success: false, retryable: false });
+    expect(net.requests.map((r) => r.method)).toEqual(["POST"]);
+
+    net.on(MAILGUN, () => ({ status: 500, json: { message: "Internal Server Error" } }));
+    const outage = await mg.send(mail());
+    expect(outage).toEqual({ success: false, error: "Mailgun error 500: Internal Server Error" });
+
+    net.on(MAILGUN, () => ({ delayMs: 3_000, ...queued("late") }));
+    const started = Date.now();
+    const hung = await mg.send(mail({ deliveryOptions: { maxAttempts: 3, timeoutMs: 300 } }));
+    expect(hung.success).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+});
+
 // ─── Which failures are worth retrying ─────────────────────────────────────
 //
 // `retryable: false` tells delivery that sending again cannot help: it fails
@@ -1426,6 +1556,42 @@ describe("which failures are worth retrying", () => {
       expect(notPermanent(await os.send(push()))).toBe(true);
       net.on(ONESIGNAL, () => "hang-up");
       expect(notPermanent(await os.send(push()))).toBe(true);
+    });
+  });
+  describe("Mailgun", () => {
+    const MAILGUN = "api.mailgun.net";
+    const mg = new MailgunTransport({
+      apiKey: "key-testkeytestkey",
+      domain: "mg.example.com",
+      from: "Acme <no-reply@mg.example.com>",
+    });
+    const mail = () => task({ channel: "email", destination: "ada@example.com" });
+
+    it("gives up on a request Mailgun refused, without flagging the address", async () => {
+      for (const reply of [
+        { status: 401, text: "Forbidden" },
+        { status: 404, json: { message: "Domain not found: mg.example.com" } },
+        {
+          status: 400,
+          json: { message: "from parameter is not a valid address. please check documentation" },
+        },
+      ]) {
+        net.on(MAILGUN, () => reply);
+        const refused = await mg.send(mail());
+        expect(refused).toMatchObject(permanent);
+        expect(refused.invalidToken).toBeUndefined();
+      }
+    });
+
+    it("tries again after a rate limit, a server error or a dropped connection", async () => {
+      net.on(MAILGUN, () => ({ status: 429, json: { message: "Too many requests" } }));
+      const limited = await mg.send(mail());
+      expect(notPermanent(limited)).toBe(true);
+      expect(limited.throttled).toBe(true);
+      net.on(MAILGUN, () => ({ status: 503, text: "" }));
+      expect(notPermanent(await mg.send(mail()))).toBe(true);
+      net.on(MAILGUN, () => "hang-up");
+      expect(notPermanent(await mg.send(mail()))).toBe(true);
     });
   });
 });
