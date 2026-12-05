@@ -6044,15 +6044,12 @@ describe("MailgunTransport (Webhooks)", () => {
     );
   });
 
-  it("refuses a token it has already honoured", () => {
+  it("accepts the same webhook again inside the window: notifkit stores each event once", () => {
     const transport = mailgun();
-    const body = mailgunWebhook(mailgunEvent(), { token: "token-used-once" });
+    const body = mailgunWebhook(mailgunEvent(), { token: "token-sent-twice" });
 
     expect(transport.verifyWebhook(body, {})).toBe(true);
-    expect(transport.verifyWebhook(body, {})).toBe(false);
-    expect(
-      transport.verifyWebhook(mailgunWebhook(mailgunEvent(), { token: "token-other" }), {}),
-    ).toBe(true);
+    expect(transport.verifyWebhook(body, {})).toBe(true);
   });
 
   it.each([
@@ -6067,16 +6064,6 @@ describe("MailgunTransport (Webhooks)", () => {
     expect(mailgun(options).verifyWebhook(mailgunWebhook(mailgunEvent(), { timestamp }), {})).toBe(
       accepted,
     );
-  });
-
-  it("keeps a bounded number of tokens", () => {
-    const transport = mailgun();
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    for (let i = 0; i < 50_001; i++) {
-      transport.verifyWebhook(mailgunWebhook({}, { timestamp, token: `t${i}` }), {});
-    }
-
-    expect((transport as any).seenTokens.size).toBe(50_000);
   });
 
   it("maps a permanent failure to a hard bounce, with what Mailgun said", async () => {
@@ -6103,8 +6090,28 @@ describe("MailgunTransport (Webhooks)", () => {
   });
 
   it.each([
+    // Only a mailbox that is gone suppresses the address.
+    ["suppress-bounce", "hard"],
+    // Permanent for Mailgun, but the address may still work.
+    ["old", "soft"],
+    ["espblock", "soft"],
+    ["generic", "soft"],
+    [undefined, "soft"],
+  ])("maps a permanent failure with reason %s to a %s bounce", async (reason, bounceType) => {
+    const body = mailgunWebhook(mailgunEvent({ severity: "permanent", reason }));
+
+    const [event] = await mailgun().parseWebhook(JSON.parse(body), body, {});
+
+    expect(event).toMatchObject({ status: "bounced", bounceType });
+  });
+
+  it.each([
     [
       { event: "failed", severity: "temporary", reason: "generic" },
+      { status: "bounced", bounceType: "soft" },
+    ],
+    [
+      { event: "failed", severity: "temporary", reason: "bounce" },
       { status: "bounced", bounceType: "soft" },
     ],
     [

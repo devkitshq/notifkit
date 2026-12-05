@@ -15,13 +15,18 @@ const WEBHOOK_PATH = "/webhooks/mailgun";
 
 /**
  * How old a webhook's signed timestamp may be. Mailgun asks for a check that
- * isn't "too aggressive"; replays inside the window are caught by the token
- * cache instead.
+ * isn't "too aggressive", and signs each of its retries anew, so a retry is
+ * never older than this.
  */
 const DEFAULT_WEBHOOK_MAX_AGE_SECONDS = 15 * 60;
 
-/** Tokens remembered at most, so a flood of signed webhooks can't grow memory. */
-const MAX_SEEN_TOKENS = 50_000;
+/**
+ * `failed` reasons that say the mailbox itself is gone. Mailgun also marks a
+ * message permanent when it stops retrying (`old`) or when the receiving
+ * server blocked it (`espblock`, `generic`…): the address may still work, so
+ * those are soft and never suppress it.
+ */
+const HARD_BOUNCE_REASONS = new Set(["bounce", "suppress-bounce"]);
 
 /**
  * One plain address. Anything else (a list, a display name, a line break) is
@@ -64,8 +69,6 @@ export class MailgunTransport implements Transport {
   private readonly webhookSigningKey?: string;
   private readonly webhookMaxAgeSeconds: number;
   private readonly logger?: Logger;
-  /** Webhook tokens already honoured, with when each may be forgotten (ms). */
-  private readonly seenTokens = new Map<string, number>();
 
   constructor({
     apiKey,
@@ -221,33 +224,15 @@ export class MailgunTransport implements Transport {
    *
    * Mailgun signs `timestamp + token` with the webhook signing key (HMAC-SHA256,
    * hex) and puts all three in the body's `signature`. As Mailgun recommends,
-   * a stale timestamp and a token already seen are refused too, so a captured
-   * webhook can't be played again. Fail closed on every missing piece.
+   * a stale timestamp is refused too, so an old captured webhook can't be
+   * played again. One replayed inside the window changes nothing: notifkit
+   * stores each event and suppression once. Fail closed on every missing piece.
    */
   verifyWebhook(
     rawBody: string,
     _headers?: Record<string, string | string[] | undefined>,
   ): boolean {
-    const signed = this.verifySignature(rawBody);
-    if (!signed) return false;
-
-    const now = Date.now();
-    if (this.seenTokens.has(signed.token)) {
-      this.logger?.warn("Mailgun webhook rejected: token already used (replay)");
-      return false;
-    }
-    if (this.seenTokens.size >= MAX_SEEN_TOKENS) {
-      for (const [token, expires] of this.seenTokens) {
-        if (expires <= now) this.seenTokens.delete(token);
-      }
-      // Still full of live tokens: forget the oldest rather than grow.
-      if (this.seenTokens.size >= MAX_SEEN_TOKENS) {
-        this.seenTokens.delete(this.seenTokens.keys().next().value!);
-      }
-    }
-    // A token needs remembering only while its timestamp would still pass.
-    this.seenTokens.set(signed.token, signed.timestamp * 1000 + this.webhookMaxAgeSeconds * 1000);
-    return true;
+    return this.verifySignature(rawBody) !== null;
   }
 
   async parseWebhook(
@@ -255,13 +240,10 @@ export class MailgunTransport implements Transport {
     rawBody?: string,
     _headers?: Record<string, string | string[] | undefined>,
   ): Promise<WebhookEvent[]> {
-    // Verify again rather than trusting the caller, and read the verified
-    // body. verifyWebhook already took this request's token, so only the
-    // signature and its age are checked here.
-    const signed = rawBody === undefined ? null : this.verifySignature(rawBody);
-    if (!signed) return [];
+    // Verify again rather than trusting the caller, and read the verified body.
+    const event = rawBody === undefined ? null : this.verifySignature(rawBody);
+    if (!event) return [];
 
-    const event = signed.eventData;
     const name = event["event"];
     const providerMessageId = messageId(
       (event["message"] as { headers?: Record<string, unknown> } | undefined)?.headers?.[
@@ -278,9 +260,15 @@ export class MailgunTransport implements Transport {
     switch (name) {
       case "failed":
         status = "bounced";
-        // Mailgun gives up only on a permanent failure; anything else it will
-        // try again, so it must never suppress the address.
-        bounceType = event["severity"] === "permanent" ? "hard" : "soft";
+        // Hard only when the mailbox is gone. A temporary failure Mailgun will
+        // try again, and a permanent one for another reason (retries run out,
+        // a block) says nothing about the address: neither may suppress it.
+        bounceType =
+          event["severity"] === "permanent" &&
+          typeof event["reason"] === "string" &&
+          HARD_BOUNCE_REASONS.has(event["reason"])
+            ? "hard"
+            : "soft";
         break;
       case "complained":
         status = "complained";
@@ -332,12 +320,10 @@ export class MailgunTransport implements Transport {
   }
 
   /**
-   * The signed parts of a webhook body, if the signature is Mailgun's and the
-   * timestamp is recent enough; null otherwise.
+   * A webhook's `event-data`, if the signature is Mailgun's and the timestamp
+   * is recent enough; null otherwise.
    */
-  private verifySignature(
-    rawBody: string,
-  ): { token: string; timestamp: number; eventData: Record<string, unknown> } | null {
+  private verifySignature(rawBody: string): Record<string, unknown> | null {
     if (!this.webhookSigningKey) {
       this.logger?.error(
         "Mailgun webhook rejected: webhookSigningKey is not configured, cannot verify signature",
@@ -380,7 +366,7 @@ export class MailgunTransport implements Transport {
       );
       return null;
     }
-    return { token, timestamp: Number(timestamp), eventData };
+    return eventData;
   }
 }
 

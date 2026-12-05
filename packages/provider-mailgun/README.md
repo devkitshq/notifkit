@@ -80,22 +80,27 @@ the email twice, as with most providers.
 Set `webhookSigningKey`, then in Mailgun (Sending → Webhooks) point the events
 you want at `https://<your notifkit>/webhooks/mailgun`:
 
-| Mailgun event                   | notifkit status                                            |
-| ------------------------------- | ---------------------------------------------------------- |
-| Permanent failure               | `bounced`, hard: the address is suppressed                 |
-| Temporary failure               | `bounced`, soft: recorded only, Mailgun tries again        |
-| Spam complaint                  | `complained`                                               |
-| Unsubscribe                     | `unsubscribed`                                             |
-| Opened, clicked                 | `opened`, `clicked` (with the URL), if tracking is enabled |
-| Accepted, delivered, and others | ignored                                                    |
+| Mailgun event                                           | notifkit status                                            |
+| ------------------------------------------------------- | ---------------------------------------------------------- |
+| Permanent failure, reason `bounce` or `suppress-bounce` | `bounced`, hard: the address is suppressed                 |
+| Any other failure                                       | `bounced`, soft: recorded only                             |
+| Spam complaint                                          | `complained`                                               |
+| Unsubscribe                                             | `unsubscribed`                                             |
+| Opened, clicked                                         | `opened`, `clicked` (with the URL), if tracking is enabled |
+| Accepted, delivered, and others                         | ignored                                                    |
+
+Only a mailbox that is gone suppresses the address. Mailgun also marks a failure
+permanent when it stops retrying (reason `old`) or when the receiving server
+blocked the message (`espblock`, `generic`): the address may still work, so
+those are soft bounces, as temporary failures are.
 
 Each webhook is checked before it is read: the HMAC-SHA256 of its timestamp and
 token, keyed with the signing key, must match its signature. As Mailgun
-recommends, a timestamp older than `webhookMaxAgeSeconds` and a token already
-seen are refused too, so a captured webhook can't be played again. Tokens are
-remembered in memory, per process. Neither check drops Mailgun's own retries
-after a failed delivery: Mailgun signs each retry anew, with a fresh timestamp
-and token.
+recommends, a timestamp older than `webhookMaxAgeSeconds` is refused too, so an
+old captured webhook can't be played again. This never drops Mailgun's own
+retries after a failed delivery: Mailgun signs each retry anew, with a fresh
+timestamp. A webhook replayed inside the window changes nothing, since notifkit
+stores each event and each suppression once.
 
 Requires `notifkit` as a peer dependency. Documentation:
 [notifkit.dev/docs](https://notifkit.dev/docs/). MIT licensed.
