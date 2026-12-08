@@ -8,6 +8,12 @@ delivery webhooks. No SDK: a send is one HTTP request.
 npm install @notifkit/provider-mailgun
 ```
 
+Or start a new app already wired to Mailgun:
+
+```bash
+npm create notifkit@latest my-app -- -p mailgun
+```
+
 ```ts
 import { NotifkitServer } from "notifkit";
 import { MailgunTransport } from "@notifkit/provider-mailgun";
