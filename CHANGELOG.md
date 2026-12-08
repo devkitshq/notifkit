@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.27](https://github.com/devkitshq/notifkit/compare/notifkit-v0.1.26...notifkit-v0.1.27) (2026-12-08)
+
+
+### Features
+
+* **provider-mailgun:** add mailgun email provider ([#71](https://github.com/devkitshq/notifkit/issues/71)) ([382fe1f](https://github.com/devkitshq/notifkit/commit/382fe1f3154279207e8d35e792fde46a70f69e94))
+
 ## [0.1.26](https://github.com/devkitshq/notifkit/compare/notifkit-v0.1.25...notifkit-v0.1.26) (2026-11-29)
 
 
