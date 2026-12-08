@@ -103,10 +103,13 @@ describe("renderProject", () => {
     const files = renderProject({ name: "my-app", providers: [id], adminKey: "k123" });
     expect(Object.keys(files).sort()).toEqual(
       [
+        ".dockerignore",
         ".env",
         ".env.example",
         ".gitignore",
+        "Dockerfile",
         "README.md",
+        "docker-compose.yml",
         "package.json",
         "send.ts",
         "server.ts",
@@ -127,7 +130,7 @@ describe("renderProject", () => {
     expect(pkg.devDependencies).toHaveProperty("@testcontainers/postgresql");
     expect(pkg.devDependencies).toHaveProperty("@testcontainers/redis");
     expect(Object.keys(pkg.scripts)).toEqual(
-      expect.arrayContaining(["dev", "setup", "send", "typecheck"]),
+      expect.arrayContaining(["dev", "start", "setup", "send", "typecheck"]),
     );
 
     expect(files["server.ts"]).toContain(`from "${spec.packageName}"`);
@@ -143,6 +146,33 @@ describe("renderProject", () => {
     }
     expect(files[".gitignore"]).toMatch(/^\.env$/m);
     expect(files["README.md"]).toContain("# my-app");
+  });
+
+  it("renders a Docker setup that runs in production mode", () => {
+    const files = renderProject({ name: "x", providers: ["resend"], adminKey: "k" });
+
+    // The image runs server.ts with Node's own type stripping: no tsx, no build step.
+    expect(JSON.parse(files["package.json"]!).scripts.start).toBe("node server.ts");
+    expect(files["Dockerfile"]).toMatch(/^FROM node:24-alpine$/m);
+    expect(files["Dockerfile"]).toContain("npm install --omit=dev");
+    expect(files["Dockerfile"]).toContain(`CMD ["node", "server.ts"]`);
+    // Secrets come from the environment, never baked into the image.
+    expect(files[".dockerignore"]).toMatch(/^\.env$/m);
+    expect(files[".dockerignore"]).toMatch(/^node_modules$/m);
+
+    const compose = files["docker-compose.yml"]!;
+    expect(compose).toContain("env_file: .env");
+    expect(compose).toContain("NODE_ENV: production");
+    expect(compose).toContain("HOST: 0.0.0.0");
+    expect(compose).toContain("DATABASE_URL: postgres://notifkit:notifkit@postgres:5432/notifkit");
+    expect(compose).toContain("REDIS_URL: redis://redis:6379");
+    // Docker's port publishing bypasses host firewalls, so only localhost by default.
+    expect(compose).toContain(`"127.0.0.1:3000:3000"`);
+
+    // Production refuses unsubscribe links without a secret; .env gets a fresh one.
+    expect(files[".env"]).toMatch(/^UNSUBSCRIBE_SECRET=[A-Za-z0-9_-]{40,}$/m);
+    expect(files[".env.example"]).toMatch(/^UNSUBSCRIBE_SECRET=$/m);
+    expect(files["README.md"]).toContain("docker compose up --build -d");
   });
 
   it("needs no provider credentials for the console provider", () => {

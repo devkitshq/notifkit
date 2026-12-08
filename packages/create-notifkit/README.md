@@ -41,12 +41,13 @@ Pass `.` as the name to scaffold into the current directory. With no name in an 
 
 ## What you get
 
-| File           | Purpose                                                        |
-| :------------- | :------------------------------------------------------------- |
-| `server.ts`    | `NotifkitServer` with the providers you picked                 |
-| `setup.ts`     | Creates a project and writes `NOTIFKIT_API_KEY` to `.env`      |
-| `send.ts`      | `NotifkitClient`: sync a template, add a user, notify them     |
-| `.env`         | A random `ADMIN_API_KEY`, plus blanks for provider credentials |
-| `.env.example` | The same variables with no values, safe to commit              |
+| File                               | Purpose                                                                                 |
+| :--------------------------------- | :-------------------------------------------------------------------------------------- |
+| `server.ts`                        | `NotifkitServer` with the providers you picked                                          |
+| `setup.ts`                         | Creates a project and writes `NOTIFKIT_API_KEY` to `.env`                               |
+| `send.ts`                          | `NotifkitClient`: sync a template, add a user, notify them                              |
+| `.env`                             | A random `ADMIN_API_KEY` and `UNSUBSCRIBE_SECRET`, plus blanks for provider credentials |
+| `.env.example`                     | The same variables with no values, safe to commit                                       |
+| `Dockerfile`, `docker-compose.yml` | Production: the app plus PostgreSQL and Redis, with `docker compose up --build -d`      |
 
-`.env` is in `.gitignore`.
+`.env` is in `.gitignore` and `.dockerignore`; compose passes it to the container at run time.

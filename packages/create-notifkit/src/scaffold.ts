@@ -49,12 +49,15 @@ export function renderProject(opts: RenderOptions): Record<string, string> {
     "package.json": packageJson(opts.name, specs),
     "tsconfig.json": TSCONFIG,
     ".gitignore": "node_modules\ndist\n.env\n",
-    ".env": envFile(specs, opts.adminKey),
-    ".env.example": envFile(specs, ""),
+    ".env": envFile(specs, opts.adminKey, generateAdminKey()),
+    ".env.example": envFile(specs, "", ""),
     "server.ts": serverTs(specs),
     "setup.ts": setupTs(opts.name, pm),
     "send.ts": sendTs(specs, pm),
     "README.md": readme(opts.name, specs, pm),
+    Dockerfile: DOCKERFILE,
+    ".dockerignore": "node_modules\n.env\n.git\n",
+    "docker-compose.yml": COMPOSE,
   };
 }
 
@@ -103,6 +106,7 @@ function packageJson(name: string, specs: ProviderSpec[]): string {
     type: "module",
     scripts: {
       dev: "tsx --env-file=.env server.ts",
+      start: "node server.ts",
       setup: "tsx --env-file=.env setup.ts",
       send: "tsx --env-file=.env send.ts",
       typecheck: "tsc --noEmit",
@@ -123,6 +127,69 @@ function packageJson(name: string, specs: ProviderSpec[]): string {
   return JSON.stringify(pkg, null, 2) + "\n";
 }
 
+// Node 24 runs server.ts itself (type stripping), so the image needs no tsx and no build step.
+const DOCKERFILE = `FROM node:24-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package*.json ./
+RUN npm install --omit=dev && npm cache clean --force
+COPY . .
+USER node
+EXPOSE 3000
+# Exec form so node gets SIGTERM and drains in-flight sends.
+CMD ["node", "server.ts"]
+`;
+
+const COMPOSE = `# docker compose up --build -d
+# Reads your provider keys, ADMIN_API_KEY and UNSUBSCRIBE_SECRET from .env.
+services:
+  notifkit:
+    build: .
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      DATABASE_URL: postgres://notifkit:notifkit@postgres:5432/notifkit
+      REDIS_URL: redis://redis:6379
+    ports:
+      # Localhost only: Docker's published ports skip host firewalls. Put a
+      # reverse proxy with TLS in front to expose it, and set PUBLIC_URL.
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: notifkit
+      POSTGRES_PASSWORD: notifkit
+      POSTGRES_DB: notifkit
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notifkit"]
+      interval: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # Append-only so queued sends survive a restart. Keep the default noeviction policy.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+`;
+
 const TSCONFIG =
   JSON.stringify(
     {
@@ -141,7 +208,7 @@ const TSCONFIG =
     2,
   ) + "\n";
 
-function envFile(specs: ProviderSpec[], adminKey: string): string {
+function envFile(specs: ProviderSpec[], adminKey: string, unsubscribeSecret: string): string {
   const lines = [
     "# Admin credential for the admin API, including minting project keys.",
     `ADMIN_API_KEY=${adminKey}`,
@@ -149,6 +216,10 @@ function envFile(specs: ProviderSpec[], adminKey: string): string {
     "# Uncomment to sign in to the dashboard at http://localhost:3000/admin.",
     "# ADMIN_EMAIL=you@example.com",
     "# ADMIN_PASSWORD=change-me",
+    "",
+    "# Signs unsubscribe links; required in production. Never change it once",
+    "# emails are out, or every unsubscribe link already sent stops working.",
+    `UNSUBSCRIBE_SECRET=${unsubscribeSecret}`,
     "",
     "# Written by `setup`. Your app sends with this key.",
     "NOTIFKIT_API_KEY=",
@@ -320,8 +391,18 @@ ${runScript(pm, "send")}    # send a test notification
 - The admin dashboard is at http://localhost:3000/admin. To sign in, uncomment
   \`ADMIN_EMAIL\` and \`ADMIN_PASSWORD\` in \`.env\` and restart the server.
 
-For production you need your own PostgreSQL and Redis, \`NODE_ENV=production\`,
-and \`npx notifkit-migrate\` before start. See
-[Deployment](https://notifkit.dev/docs/deployment.html).
+## Run it with Docker
+
+\`docker-compose.yml\` runs this app in production mode with its own PostgreSQL
+and Redis, reading your keys from \`.env\`:
+
+\`\`\`bash
+docker compose up --build -d
+${runScript(pm, "setup")}   # once, against the running container
+\`\`\`
+
+It listens on localhost:3000 only. To expose it, put a reverse proxy with TLS in
+front and set \`PUBLIC_URL\` in \`.env\`. For managed databases, several replicas
+or a PaaS, see [Deployment](https://notifkit.dev/docs/deployment.html).
 `;
 }
