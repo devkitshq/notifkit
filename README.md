@@ -12,7 +12,7 @@ Self-hosted notification infrastructure for product notifications. One API call 
 
 </div>
 
-Like Knock or Courier, except it runs on the PostgreSQL and Redis you already have, your workflows live in your code, and there is no per-message bill.
+Like Novu, Knock or Courier, except it runs on the PostgreSQL and Redis you already have, your workflows live in your code, and there is no per-message bill.
 
 ```ts
 await notifkit.notify({
