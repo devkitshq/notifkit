@@ -25,13 +25,14 @@ await notifkit.notify({
 
 That call tries push, then email if push fails. Preferences, consent, quiet hours, retries, deduplication, throttling, template rendering, and delivery tracking all happen behind it.
 
-## Why notifkit
+## Why would I need notifkit?
 
-- **Doesn't lose messages.** Redis Streams consumer groups, 24-hour idempotency, retries, circuit breakers and a replayable dead-letter queue. [Chaos-tested](./tests/chaos): workers killed with `SIGKILL` mid-stream, Redis and PostgreSQL restarted under load, Redis wiped, and 100k messages with flat memory.
-- **Runs on a small box.** 200 notifications/sec sustained on 2 vCPUs, over a 15-minute soak with provider failures, retries and webhooks. [Method and numbers →](https://notifkit.dev/articles/notifications-on-a-25-dollar-server.html)
-- **Runs in production.** About 260K notifications a day (8M a month) of email, push and OTPs at our own company.
-- **Your stack, your data.** PostgreSQL and Redis you already run, provider accounts you already have, and nothing that bills per send. Trust me it will save you $$$
-- **Workflows in code.** Multi-step sequences that wait days, block on events and survive restarts, written in TypeScript and kept in git.
+- **Notification code is everywhere.** Every service calls its own email, SMS and push SDKs. notifkit puts all of it behind one `notify()` call.
+- **A provider goes down and messages vanish.** Then you write retries, fallback and recovery yourself. notifkit retries, switches channel with `fallback: true`, and keeps failures in a dead-letter queue you can replay.
+- **Users get the same message twice.** API retries, webhook redeliveries and worker restarts all cause duplicate sends. notifkit deduplicates with 24-hour idempotency keys.
+- **Opt-outs live in five places.** Preferences, consent and quiet hours drift apart across providers. notifkit checks them once, before every send.
+- **"Send a reminder in 3 days, unless they've already paid" needs a queue, a cron job and a state table.** In notifkit it's a TypeScript workflow that survives restarts.
+- **"Did the password reset go out?" turns into a log hunt.** The dashboard shows every message's delivery status, every failure, and queue health.
 
 ## Quickstart
 
