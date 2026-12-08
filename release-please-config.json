@@ -24,6 +24,9 @@
     "packages/provider-fcm": {
       "package-name": "@notifkit/provider-fcm"
     },
+    "packages/provider-mailgun": {
+      "package-name": "@notifkit/provider-mailgun"
+    },
     "packages/provider-ntfy": {
       "package-name": "@notifkit/provider-ntfy"
     },
