@@ -11,6 +11,7 @@ export const NOTIFKIT_VERSION = "0.1.26";
 export type ProviderId =
   | "console"
   | "resend"
+  | "mailgun"
   | "smtp"
   | "ses"
   | "twilio"
@@ -78,6 +79,40 @@ export const PROVIDERS: Record<ProviderId, ProviderSpec> = {
     env: [
       { name: "RESEND_API_KEY", comment: "From https://resend.com/api-keys" },
       { name: "RESEND_FROM", comment: "Sender address on a domain verified in Resend" },
+    ],
+    target: { env: "TO_EMAIL", comment: "Where `send` delivers the test email" },
+    content: `{ subject: "Welcome, {{name}}!", text: "Your notifkit app is working." }`,
+  },
+  mailgun: {
+    id: "mailgun",
+    label: "Mailgun (email)",
+    packageName: "@notifkit/provider-mailgun",
+    version: "0.1.0",
+    className: "MailgunTransport",
+    channel: "email",
+    options: `{
+      apiKey: process.env.MAILGUN_API_KEY!,
+      domain: process.env.MAILGUN_DOMAIN!,
+      from: process.env.MAILGUN_FROM!,
+      baseUrl: process.env.MAILGUN_BASE_URL || undefined,
+      webhookSigningKey: process.env.MAILGUN_WEBHOOK_SIGNING_KEY || undefined,
+    }`,
+    env: [
+      { name: "MAILGUN_API_KEY", comment: "From Mailgun: Settings -> API security" },
+      {
+        name: "MAILGUN_DOMAIN",
+        comment: "Sending domain, e.g. mg.example.com (or your sandbox domain)",
+      },
+      { name: "MAILGUN_FROM", comment: "Sender address on that domain" },
+      {
+        name: "MAILGUN_BASE_URL",
+        comment: "Optional: https://api.eu.mailgun.net for EU-region accounts",
+      },
+      {
+        name: "MAILGUN_WEBHOOK_SIGNING_KEY",
+        comment:
+          "Optional: HTTP webhook signing key, mounts /webhooks/mailgun for bounces and opens",
+      },
     ],
     target: { env: "TO_EMAIL", comment: "Where `send` delivers the test email" },
     content: `{ subject: "Welcome, {{name}}!", text: "Your notifkit app is working." }`,
