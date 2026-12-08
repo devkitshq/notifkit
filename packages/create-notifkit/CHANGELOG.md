@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/devkitshq/notifkit/compare/create-notifkit-v0.1.7...create-notifkit-v0.1.8) (2026-12-08)
+
+
+### Features
+
+* **create-notifkit:** add mailgun provider ([e68c575](https://github.com/devkitshq/notifkit/commit/e68c5751fa985db247d5beb4ce07ae8509b205ae))
+
 ## [0.1.7](https://github.com/devkitshq/notifkit/compare/create-notifkit-v0.1.6...create-notifkit-v0.1.7) (2026-11-29)
 
 
