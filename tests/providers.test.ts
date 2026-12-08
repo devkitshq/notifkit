@@ -5610,3 +5610,567 @@ describe("OneSignalTransport (Push Provider)", () => {
     expect(JSON.stringify(log.warn.mock.calls)).not.toContain(ONESIGNAL_KEY);
   });
 });
+
+// ─── Mailgun ─────────────────────────────────────────────────────────────────
+
+import { MailgunTransport } from "../packages/provider-mailgun/src/index.js";
+
+// Made-up key, domain and addresses: nothing here belongs to a real account.
+const MAILGUN_KEY = "key-testkeytestkeytestkey";
+const MAILGUN_SIGNING_KEY = "signing-key-testtesttest";
+const MAILGUN_DOMAIN = "sandbox0123456789abcdef.mailgun.org";
+const MAILGUN_FROM = `Acme <postmaster@${MAILGUN_DOMAIN}>`;
+const MAILGUN_ID = `20261203093000.0123456789abcdef@${MAILGUN_DOMAIN}`;
+
+function mailgun(options: Record<string, unknown> = {}) {
+  return new MailgunTransport({
+    apiKey: MAILGUN_KEY,
+    domain: MAILGUN_DOMAIN,
+    from: MAILGUN_FROM,
+    webhookSigningKey: MAILGUN_SIGNING_KEY,
+    ...options,
+  });
+}
+
+/** Stubs `fetch` with one Mailgun response. */
+function stubMailgun(status: number, body: unknown = {}, headers: Record<string, string> = {}) {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  const fn = vi
+    .fn()
+    .mockImplementation(async () => new Response(text || null, { status, headers }));
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+
+/** The URL, RequestInit, headers and form fields of the Nth request. */
+function mailgunCall(fn: ReturnType<typeof stubMailgun>, n = 0) {
+  const [url, init] = fn.mock.calls[n]! as [string, RequestInit];
+  return {
+    url,
+    init,
+    headers: init.headers as Record<string, string>,
+    form: Object.fromEntries(new URLSearchParams(init.body as string)),
+  };
+}
+
+function mailgunTask(overrides: Record<string, unknown> = {}): any {
+  return {
+    taskId: "task-uuid-mg-1",
+    destination: "ada@example.com",
+    priority: "normal",
+    renderedContent: { content: { subject: "Order shipped", text: "Order #9481 is on its way." } },
+    ...overrides,
+  };
+}
+
+const QUEUED = { id: `<${MAILGUN_ID}>`, message: "Queued. Thank you." };
+
+/** A webhook body signed the way Mailgun signs one. */
+function mailgunWebhook(
+  eventData: Record<string, unknown>,
+  {
+    key = MAILGUN_SIGNING_KEY,
+    timestamp = String(Math.floor(Date.now() / 1000)),
+    token = `token-${Math.random().toString(36).slice(2)}`,
+  } = {},
+) {
+  const signature = createHmac("sha256", key)
+    .update(timestamp + token)
+    .digest("hex");
+  return JSON.stringify({ signature: { timestamp, token, signature }, "event-data": eventData });
+}
+
+function mailgunEvent(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "Ase7i2zsRYeDXztHGENqRA",
+    timestamp: 1764754200.123,
+    event: "failed",
+    severity: "permanent",
+    reason: "bounce",
+    recipient: "ada@example.com",
+    "delivery-status": { code: 550, message: "", description: "No such user here" },
+    message: { headers: { "message-id": MAILGUN_ID } },
+    ...overrides,
+  };
+}
+
+describe("MailgunTransport (Email Provider)", () => {
+  const logger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) as any;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("delivers the email channel and mounts the webhook only with a signing key", () => {
+    expect(mailgun().channel).toBe("email");
+    expect(mailgun().limits).toEqual({ limit: 1000, windowSeconds: 10 });
+    expect(mailgun().webhookPath).toBe("/webhooks/mailgun");
+    expect(mailgun({ webhookSigningKey: undefined }).webhookPath).toBeUndefined();
+    expect(mailgun({ webhookSigningKey: "  " }).webhookPath).toBeUndefined();
+  });
+
+  it("posts the email form-encoded to the domain's messages and returns the bare message id", async () => {
+    const fetchMock = stubMailgun(200, QUEUED);
+
+    const result = await mailgun().send(mailgunTask());
+
+    expect(result).toEqual({ success: true, providerMessageId: MAILGUN_ID });
+    const { url, init, headers, form } = mailgunCall(fetchMock);
+    expect(url).toBe(`https://api.mailgun.net/v3/${MAILGUN_DOMAIN}/messages`);
+    expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("manual");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(headers).toEqual({
+      Authorization: `Basic ${Buffer.from(`api:${MAILGUN_KEY}`).toString("base64")}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    });
+    expect(form).toEqual({
+      from: MAILGUN_FROM,
+      to: "ada@example.com",
+      subject: "Order shipped",
+      text: "Order #9481 is on its way.",
+      html: "<p>Order #9481 is on its way.</p>",
+    });
+  });
+
+  it("sends to the EU region's API when given its base URL", async () => {
+    const fetchMock = stubMailgun(200, QUEUED);
+
+    await mailgun({ baseUrl: "https://api.eu.mailgun.net/" }).send(mailgunTask());
+
+    expect(mailgunCall(fetchMock).url).toBe(
+      `https://api.eu.mailgun.net/v3/${MAILGUN_DOMAIN}/messages`,
+    );
+  });
+
+  it.each([
+    [{ apiKey: "" }, "Mailgun apiKey is required"],
+    [{ apiKey: "   " }, "Mailgun apiKey is required"],
+    [{ domain: "" }, "Mailgun domain must be a domain name"],
+    [{ domain: "mg.example.com/v3" }, "Mailgun domain must be a domain name"],
+    [{ from: "" }, "Mailgun from is required"],
+    [{ baseUrl: "http://api.mailgun.net" }, "Mailgun baseUrl must be an https URL"],
+    [{ webhookMaxAgeSeconds: 0 }, "webhookMaxAgeSeconds must be a positive number"],
+    [{ webhookMaxAgeSeconds: Number.NaN }, "webhookMaxAgeSeconds must be a positive number"],
+  ])("refuses %o when constructed", (options, message) => {
+    expect(() => mailgun(options)).toThrow(message);
+  });
+
+  it("uses the template's own sender, reply-to and subject", async () => {
+    const fetchMock = stubMailgun(200, QUEUED);
+    const content = {
+      from: `News <news@${MAILGUN_DOMAIN}>`,
+      replyTo: "support@example.com",
+      subject: "Weekly digest",
+      text: "Hello",
+    };
+
+    await mailgun().send(mailgunTask({ renderedContent: { content } }));
+
+    expect(mailgunCall(fetchMock).form).toMatchObject({
+      from: `News <news@${MAILGUN_DOMAIN}>`,
+      "h:Reply-To": "support@example.com",
+      subject: "Weekly digest",
+    });
+  });
+
+  it.each([
+    [{ title: "From title", text: "x" }, "From title"],
+    [{ text: "x" }, "Notification"],
+  ])("falls back to the title, then a default, for the subject: %o", async (content, subject) => {
+    const fetchMock = stubMailgun(200, QUEUED);
+
+    await mailgun().send(mailgunTask({ renderedContent: { content } }));
+
+    expect(mailgunCall(fetchMock).form["subject"]).toBe(subject);
+  });
+
+  it("sends the template's HTML as is, and escapes text it turns into HTML", async () => {
+    const fetchMock = stubMailgun(200, QUEUED);
+
+    await mailgun().send(
+      mailgunTask({ renderedContent: { content: { subject: "s", text: "t", html: "<b>Hi</b>" } } }),
+    );
+    await mailgun().send(
+      mailgunTask({ renderedContent: { content: { subject: "s", htmlBody: "<i>Only</i>" } } }),
+    );
+    await mailgun().send(
+      mailgunTask({
+        renderedContent: { content: { subject: "s", body: `<script>alert("x")</script>\nbye` } },
+      }),
+    );
+
+    expect(mailgunCall(fetchMock, 0).form).toMatchObject({ text: "t", html: "<b>Hi</b>" });
+    expect(mailgunCall(fetchMock, 1).form).toEqual(
+      expect.objectContaining({ html: "<i>Only</i>" }),
+    );
+    expect(mailgunCall(fetchMock, 1).form).not.toHaveProperty("text");
+    expect(mailgunCall(fetchMock, 2).form["html"]).toBe(
+      "<p>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;<br>bye</p>",
+    );
+  });
+
+  it("passes the unsubscribe headers notifkit adds as h: fields", async () => {
+    const fetchMock = stubMailgun(200, QUEUED);
+    const headers = {
+      "List-Unsubscribe": "<https://notifkit.example/v1/unsubscribe?token=abc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    };
+
+    await mailgun().send(mailgunTask({ deliveryOptions: { headers } }));
+
+    expect(mailgunCall(fetchMock).form).toMatchObject({
+      "h:List-Unsubscribe": headers["List-Unsubscribe"],
+      "h:List-Unsubscribe-Post": headers["List-Unsubscribe-Post"],
+    });
+  });
+
+  it("fails a task with no text or HTML without calling Mailgun", async () => {
+    const fetchMock = stubMailgun(200, QUEUED);
+
+    const result = await mailgun().send(
+      mailgunTask({ renderedContent: { content: { subject: "Only a subject" } } }),
+    );
+
+    expect(result).toEqual({ success: false, retryable: false, error: "No message body on task" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fails a task without a destination without calling Mailgun", async () => {
+    const fetchMock = stubMailgun(200, QUEUED);
+
+    const result = await mailgun().send(mailgunTask({ destination: undefined }));
+
+    expect(result).toEqual({
+      success: false,
+      retryable: false,
+      error: "No destination (recipient address) on task",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a list", "ada@example.com, eve@example.com"],
+    ["a display name", "Ada <ada@example.com>"],
+    ["a header injection", "ada@example.com\nBcc: eve@example.com"],
+    ["no @", "ada.example.com"],
+  ])("flags a destination that is %s, without calling Mailgun", async (_, destination) => {
+    const fetchMock = stubMailgun(200, QUEUED);
+
+    const result = await mailgun().send(mailgunTask({ destination }));
+
+    expect(result).toEqual({
+      success: false,
+      invalidToken: true,
+      retryable: false,
+      error: "Destination is not a single email address",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("flags an address Mailgun refuses as invalid", async () => {
+    stubMailgun(400, {
+      message: "to parameter is not a valid address. please check documentation",
+    });
+
+    const result = await mailgun().send(mailgunTask({ destination: "ada@example" }));
+
+    expect(result).toEqual({
+      success: false,
+      invalidToken: true,
+      retryable: false,
+      error: "Mailgun error 400: to parameter is not a valid address. please check documentation",
+    });
+  });
+
+  it.each([
+    [
+      400,
+      { message: "from parameter is not a valid address. please check documentation" },
+      "from parameter is not a valid address. please check documentation",
+    ],
+    [401, "Forbidden", "Forbidden"],
+    [
+      403,
+      {
+        message: `Domain ${MAILGUN_DOMAIN} is not allowed to send: Free accounts are for test purposes only. Please upgrade or add the address to your authorized recipients.`,
+      },
+      `Domain ${MAILGUN_DOMAIN} is not allowed to send: Free accounts are for test purposes only. Please upgrade or add the address to your authorized recipients.`,
+    ],
+    [404, { message: "Domain not found: mg.example.com" }, "Domain not found: mg.example.com"],
+    [302, "", "HTTP 302"],
+  ])("gives up on a %s without flagging the address", async (status, body, reason) => {
+    stubMailgun(status, body);
+
+    const result = await mailgun().send(mailgunTask());
+
+    expect(result).toEqual({
+      success: false,
+      retryable: false,
+      error: `Mailgun error ${status}: ${reason}`,
+    });
+  });
+
+  it("waits for capacity after a 429", async () => {
+    stubMailgun(429, { message: "Too many requests" });
+
+    const result = await mailgun().send(mailgunTask());
+
+    expect(result).toEqual({
+      success: false,
+      throttled: true,
+      error: "Mailgun error 429: Too many requests",
+    });
+  });
+
+  it.each([
+    [500, { message: "Internal Server Error" }, "Internal Server Error"],
+    [502, "<html>Bad Gateway</html>", "<html>Bad Gateway</html>"],
+    [503, "", "HTTP 503"],
+  ])("retries a %s", async (status, body, reason) => {
+    stubMailgun(status, body);
+
+    const result = await mailgun().send(mailgunTask());
+
+    expect(result).toEqual({ success: false, error: `Mailgun error ${status}: ${reason}` });
+  });
+
+  it("cuts a long error page to 200 characters", async () => {
+    stubMailgun(502, "x".repeat(250));
+
+    const result = await mailgun().send(mailgunTask());
+
+    expect(result.error).toBe(`Mailgun error 502: ${"x".repeat(200)}…`);
+  });
+
+  it.each([[{ message: "Queued. Thank you." }], ["<!DOCTYPE html><html>maintenance</html>"]])(
+    "does not count a 200 without a message id as sent: %o",
+    async (body) => {
+      stubMailgun(200, body);
+
+      const result = await mailgun().send(mailgunTask());
+
+      expect(result).toEqual({
+        success: false,
+        retryable: false,
+        error: "Mailgun answered 200 without a message id, so the send is unconfirmed",
+      });
+    },
+  );
+
+  it("retries a network error or a timeout", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+
+    const result = await mailgun().send(mailgunTask());
+
+    expect(result).toEqual({ success: false, error: "fetch failed" });
+  });
+
+  it("sends with delivery's own signal, so delivery can cancel it", async () => {
+    const fetchMock = stubMailgun(200, QUEUED);
+    const worker = new AbortController();
+
+    await mailgun().send(mailgunTask({ signal: worker.signal }));
+    await mailgun().send(mailgunTask());
+
+    expect(mailgunCall(fetchMock, 0).init.signal).toBe(worker.signal);
+    expect(mailgunCall(fetchMock, 1).init.signal).toBeInstanceOf(AbortSignal);
+    expect(mailgunCall(fetchMock, 1).init.signal).not.toBe(worker.signal);
+  });
+
+  it("logs a failed send without the key", async () => {
+    stubMailgun(401, "Forbidden");
+    const log = logger();
+
+    await mailgun({ logger: log }).send(mailgunTask());
+
+    expect(log.warn).toHaveBeenCalledWith(
+      { taskId: "task-uuid-mg-1", status: 401, error: "Forbidden", invalidToken: false },
+      "Mailgun send failed",
+    );
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(MAILGUN_KEY);
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(
+      Buffer.from(`api:${MAILGUN_KEY}`).toString("base64"),
+    );
+  });
+});
+
+describe("MailgunTransport (Webhooks)", () => {
+  const logger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) as any;
+
+  it("accepts a webhook signed with the signing key", () => {
+    expect(mailgun().verifyWebhook(mailgunWebhook(mailgunEvent()), {})).toBe(true);
+  });
+
+  it.each([
+    ["another key", () => mailgunWebhook(mailgunEvent(), { key: "another-key" })],
+    [
+      "a tampered signature",
+      () => mailgunWebhook(mailgunEvent()).replace(/"signature":"[0-9a-f]/, '"signature":"z'),
+    ],
+    [
+      "a timestamp changed after signing",
+      () => {
+        const body = JSON.parse(mailgunWebhook(mailgunEvent()));
+        body.signature.timestamp = String(Number(body.signature.timestamp) - 1);
+        return JSON.stringify(body);
+      },
+    ],
+    ["no signature", () => JSON.stringify({ "event-data": mailgunEvent() })],
+    [
+      "no event-data",
+      () => {
+        const body = JSON.parse(mailgunWebhook(mailgunEvent()));
+        delete body["event-data"];
+        return JSON.stringify(body);
+      },
+    ],
+    ["a body that isn't JSON", () => "timestamp=1&token=x&signature=y"],
+  ])("refuses a webhook with %s", (_, body) => {
+    expect(mailgun().verifyWebhook(body(), {})).toBe(false);
+  });
+
+  it("refuses every webhook when no signing key is configured", () => {
+    const log = logger();
+
+    expect(
+      mailgun({ webhookSigningKey: undefined, logger: log }).verifyWebhook(
+        mailgunWebhook(mailgunEvent()),
+        {},
+      ),
+    ).toBe(false);
+    expect(log.error).toHaveBeenCalledWith(
+      "Mailgun webhook rejected: webhookSigningKey is not configured, cannot verify signature",
+    );
+  });
+
+  it("accepts the same webhook again inside the window: notifkit stores each event once", () => {
+    const transport = mailgun();
+    const body = mailgunWebhook(mailgunEvent(), { token: "token-sent-twice" });
+
+    expect(transport.verifyWebhook(body, {})).toBe(true);
+    expect(transport.verifyWebhook(body, {})).toBe(true);
+  });
+
+  it.each([
+    [16 * 60, {}, false],
+    [14 * 60, {}, true],
+    [2 * 60 * 60, { webhookMaxAgeSeconds: 3 * 60 * 60 }, true],
+    [-30, {}, true],
+    [-120, {}, false],
+  ])("given a webhook signed %s s ago with %o, accepts it: %s", (age, options, accepted) => {
+    const timestamp = String(Math.floor(Date.now() / 1000) - age);
+
+    expect(mailgun(options).verifyWebhook(mailgunWebhook(mailgunEvent(), { timestamp }), {})).toBe(
+      accepted,
+    );
+  });
+
+  it("maps a permanent failure to a hard bounce, with what Mailgun said", async () => {
+    const body = mailgunWebhook(mailgunEvent());
+
+    const events = await mailgun().parseWebhook(JSON.parse(body), body, {});
+
+    expect(events).toEqual([
+      {
+        providerMessageId: MAILGUN_ID,
+        status: "bounced",
+        bounceType: "hard",
+        recipient: "ada@example.com",
+        timestamp: new Date(1764754200123),
+        metadata: {
+          event: "failed",
+          severity: "permanent",
+          reason: "bounce",
+          code: 550,
+          detail: "No such user here",
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    // Only a mailbox that is gone suppresses the address.
+    ["suppress-bounce", "hard"],
+    // Permanent for Mailgun, but the address may still work.
+    ["old", "soft"],
+    ["espblock", "soft"],
+    ["generic", "soft"],
+    [undefined, "soft"],
+  ])("maps a permanent failure with reason %s to a %s bounce", async (reason, bounceType) => {
+    const body = mailgunWebhook(mailgunEvent({ severity: "permanent", reason }));
+
+    const [event] = await mailgun().parseWebhook(JSON.parse(body), body, {});
+
+    expect(event).toMatchObject({ status: "bounced", bounceType });
+  });
+
+  it.each([
+    [
+      { event: "failed", severity: "temporary", reason: "generic" },
+      { status: "bounced", bounceType: "soft" },
+    ],
+    [
+      { event: "failed", severity: "temporary", reason: "bounce" },
+      { status: "bounced", bounceType: "soft" },
+    ],
+    [
+      { event: "failed", severity: undefined },
+      { status: "bounced", bounceType: "soft" },
+    ],
+    [{ event: "complained" }, { status: "complained" }],
+    [{ event: "unsubscribed" }, { status: "unsubscribed" }],
+    [{ event: "opened" }, { status: "opened" }],
+    [
+      { event: "clicked", url: "https://example.com/orders/9481" },
+      {
+        status: "clicked",
+        metadata: expect.objectContaining({ url: "https://example.com/orders/9481" }),
+      },
+    ],
+  ])("maps %o", async (overrides, expected) => {
+    const body = mailgunWebhook(mailgunEvent(overrides));
+
+    const [event] = await mailgun().parseWebhook(JSON.parse(body), body, {});
+
+    expect(event).toMatchObject({ providerMessageId: MAILGUN_ID, ...expected });
+    if (expected.status !== "bounced") expect(event).not.toHaveProperty("bounceType");
+  });
+
+  it.each([["accepted"], ["delivered"], ["stored"]])("ignores a %s event", async (name) => {
+    const body = mailgunWebhook(mailgunEvent({ event: name }));
+
+    expect(await mailgun().parseWebhook(JSON.parse(body), body, {})).toEqual([]);
+  });
+
+  it("reads a message id with or without its angle brackets", async () => {
+    const body = mailgunWebhook(
+      mailgunEvent({ message: { headers: { "message-id": `<${MAILGUN_ID}>` } } }),
+    );
+
+    const [event] = await mailgun().parseWebhook(JSON.parse(body), body, {});
+
+    expect(event!.providerMessageId).toBe(MAILGUN_ID);
+  });
+
+  it("ignores an event without a message id", async () => {
+    const body = mailgunWebhook(mailgunEvent({ message: {} }));
+
+    expect(await mailgun().parseWebhook(JSON.parse(body), body, {})).toEqual([]);
+  });
+
+  it("reads only the signed body, never one that fails the check", async () => {
+    const forged = mailgunWebhook(mailgunEvent(), { key: "another-key" });
+
+    expect(await mailgun().parseWebhook(JSON.parse(forged), forged, {})).toEqual([]);
+    expect(await mailgun().parseWebhook(mailgunEvent())).toEqual([]);
+  });
+
+  it("parses a webhook the route has just verified", async () => {
+    const transport = mailgun();
+    const body = mailgunWebhook(mailgunEvent());
+
+    expect(transport.verifyWebhook(body, {})).toBe(true);
+    expect(await transport.parseWebhook(JSON.parse(body), body, {})).toHaveLength(1);
+  });
+});
