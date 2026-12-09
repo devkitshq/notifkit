@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.28](https://github.com/devkitshq/notifkit/compare/notifkit-v0.1.27...notifkit-v0.1.28) (2026-12-08)
+
+
+### Features
+
+* **create-notifkit:** scaffold Dockerfile and docker-compose ([eb63d0c](https://github.com/devkitshq/notifkit/commit/eb63d0c5869eba3169e891e6c23ffe924511ced1))
+
 ## [0.1.27](https://github.com/devkitshq/notifkit/compare/notifkit-v0.1.26...notifkit-v0.1.27) (2026-12-08)
 
 
