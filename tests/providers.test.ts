@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createHmac } from "node:crypto";
 import { ResendTransport } from "../packages/provider-resend/src/index.js";
+import { SendGridTransport } from "../packages/provider-sendgrid/src/index.js";
 import { FcmTransport } from "../packages/provider-fcm/src/index.js";
 import { initializeApp } from "firebase-admin/app";
 import { ConsoleTransport } from "../packages/provider-console/src/index.js";
@@ -6172,5 +6173,314 @@ describe("MailgunTransport (Webhooks)", () => {
 
     expect(transport.verifyWebhook(body, {})).toBe(true);
     expect(await transport.parseWebhook(JSON.parse(body), body, {})).toHaveLength(1);
+  });
+});
+
+describe("SendGridTransport (Email Provider)", () => {
+  const originalFetch = globalThis.fetch;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  const { privateKey, publicKey } = generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+
+  const signSendGridWebhook = (rawBody: string, timestamp = "1700000000", key = privateKey) => {
+    const sig = signWithKey("sha256", Buffer.from(`${timestamp}${rawBody}`, "utf8"), key).toString(
+      "base64",
+    );
+    return {
+      "X-Twilio-Email-Event-Webhook-Signature": sig,
+      "X-Twilio-Email-Event-Webhook-Timestamp": timestamp,
+    };
+  };
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("sends an email via SendGrid v3 API and returns X-Message-Id", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 202,
+        headers: { "X-Message-Id": "sg-msg-123" },
+      }),
+    );
+
+    const transport = new SendGridTransport({
+      apiKey: "sg-test-key",
+      from: "Notifkit <noreply@example.com>",
+    });
+
+    const result = await transport.send({
+      taskId: "task-1",
+      destination: "alice@example.com",
+      renderedContent: {
+        content: {
+          subject: "Hello Alice",
+          body: "Plain body",
+          htmlBody: "<p>HTML body</p>",
+          replyTo: "support@example.com",
+        },
+      },
+      deliveryOptions: {
+        headers: { "List-Unsubscribe": "<https://example.com/unsub>" },
+      },
+    } as any);
+
+    expect(result).toEqual({
+      success: true,
+      providerMessageId: "sg-msg-123",
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("https://api.sendgrid.com/v3/mail/send");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({
+      Authorization: "Bearer sg-test-key",
+      "Content-Type": "application/json",
+    });
+    expect(JSON.parse(init.body)).toEqual({
+      personalizations: [{ to: [{ email: "alice@example.com" }] }],
+      from: { email: "noreply@example.com", name: "Notifkit" },
+      subject: "Hello Alice",
+      content: [
+        { type: "text/plain", value: "Plain body" },
+        { type: "text/html", value: "<p>HTML body</p>" },
+      ],
+      reply_to: { email: "support@example.com" },
+      headers: { "List-Unsubscribe": "<https://example.com/unsub>" },
+    });
+  });
+
+  it("fails immediately without calling SendGrid when destination is missing", async () => {
+    const transport = new SendGridTransport({
+      apiKey: "sg-test-key",
+      from: "noreply@example.com",
+    });
+
+    const result = await transport.send({
+      taskId: "task-missing-dest",
+      renderedContent: { content: { subject: "Hi", body: "Text" } },
+    } as any);
+
+    expect(result).toEqual({
+      success: false,
+      retryable: false,
+      error: "No destination (recipient address) on task",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("marks 4xx (other than 408/429) as permanent non-retryable failures", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ errors: [{ message: "The from address does not match" }] }), {
+        status: 403,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const transport = new SendGridTransport({
+      apiKey: "sg-test-key",
+      from: "unverified@example.com",
+    });
+
+    const result = await transport.send({
+      taskId: "task-403",
+      destination: "alice@example.com",
+      renderedContent: { content: { subject: "Hi", body: "Text" } },
+    } as any);
+
+    expect(result).toEqual({
+      success: false,
+      retryable: false,
+      error: "The from address does not match",
+    });
+  });
+
+  it("marks 429 as throttled and keeps 5xx and network errors retryable", async () => {
+    const transport = new SendGridTransport({
+      apiKey: "sg-test-key",
+      from: "noreply@example.com",
+    });
+    const task: any = {
+      taskId: "task-transient",
+      destination: "alice@example.com",
+      renderedContent: { content: { subject: "Hi", body: "Text" } },
+    };
+
+    fetchMock.mockResolvedValueOnce(new Response("Rate limit exceeded", { status: 429 }));
+    expect(await transport.send(task)).toEqual({
+      success: false,
+      throttled: true,
+      error: "Rate limit exceeded",
+    });
+
+    fetchMock.mockResolvedValueOnce(new Response("Upstream unavailable", { status: 503 }));
+    const res503 = await transport.send(task);
+    expect(res503.success).toBe(false);
+    expect(res503.retryable).toBeUndefined();
+    expect(res503.error).toBe("Upstream unavailable");
+
+    fetchMock.mockRejectedValueOnce(new Error("ECONNRESET"));
+    const resNet = await transport.send(task);
+    expect(resNet).toEqual({ success: false, error: "ECONNRESET" });
+  });
+
+  it("verifies valid and invalid ECDSA webhook signatures (PEM and raw base64)", () => {
+    const rawBase64Key = publicKey
+      .replace("-----BEGIN PUBLIC KEY-----", "")
+      .replace("-----END PUBLIC KEY-----", "")
+      .replace(/\s+/g, "");
+    const rawBody = JSON.stringify([{ event: "bounce", sg_message_id: "sg-msg-123.filter-1" }]);
+    const headers = signSendGridWebhook(rawBody);
+
+    const pemTransport = new SendGridTransport({
+      apiKey: "sg-test-key",
+      from: "noreply@example.com",
+      webhookPublicKey: publicKey,
+    });
+    const base64Transport = new SendGridTransport({
+      apiKey: "sg-test-key",
+      from: "noreply@example.com",
+      webhookPublicKey: rawBase64Key,
+    });
+
+    expect(pemTransport.verifyWebhook(rawBody, headers)).toBe(true);
+    expect(base64Transport.verifyWebhook(rawBody, headers)).toBe(true);
+    expect(pemTransport.verifyWebhook(rawBody + " ", headers)).toBe(false);
+    expect(
+      pemTransport.verifyWebhook(rawBody, {
+        ...headers,
+        "X-Twilio-Email-Event-Webhook-Signature": "invalid-signature",
+      }),
+    ).toBe(false);
+    expect(pemTransport.verifyWebhook(rawBody, {})).toBe(false);
+
+    const unconfigured = new SendGridTransport({
+      apiKey: "sg-test-key",
+      from: "noreply@example.com",
+    });
+    expect(unconfigured.verifyWebhook(rawBody, headers)).toBe(false);
+  });
+
+  it("parses signed SendGrid event arrays and maps every supported event type", async () => {
+    const transport = new SendGridTransport({
+      apiKey: "sg-test-key",
+      from: "noreply@example.com",
+      webhookPublicKey: publicKey,
+    });
+
+    const payload = [
+      {
+        event: "bounce",
+        sg_message_id: "sg-msg-1.filterdrecv-abc",
+        email: "hard@example.com",
+        timestamp: 1700000100,
+        reason: "550 User unknown",
+        type: "bounce",
+      },
+      {
+        event: "blocked",
+        sg_message_id: "sg-msg-2.filterdrecv-def",
+        email: "blocked@example.com",
+        timestamp: 1700000101,
+        reason: "IP blocked",
+      },
+      {
+        event: "deferred",
+        sg_message_id: "sg-msg-3.filterdrecv-ghi",
+        email: "deferred@example.com",
+        timestamp: 1700000102,
+      },
+      {
+        event: "spamreport",
+        sg_message_id: "sg-msg-4.filterdrecv-jkl",
+        email: "spam@example.com",
+        timestamp: 1700000103,
+      },
+      {
+        event: "unsubscribe",
+        sg_message_id: "sg-msg-5.filterdrecv-mno",
+        email: "unsub@example.com",
+        timestamp: 1700000104,
+      },
+      {
+        event: "open",
+        sg_message_id: "sg-msg-6.filterdrecv-pqr",
+        email: "open@example.com",
+        timestamp: 1700000105,
+      },
+      {
+        event: "click",
+        sg_message_id: "sg-msg-7.filterdrecv-stu",
+        email: "click@example.com",
+        timestamp: 1700000106,
+        url: "https://example.com/docs",
+      },
+      {
+        event: "processed",
+        sg_message_id: "sg-msg-8.filterdrecv-vwx",
+        email: "ignored@example.com",
+        timestamp: 1700000107,
+      },
+    ];
+
+    const rawBody = JSON.stringify(payload);
+    const headers = signSendGridWebhook(rawBody);
+    const events = await transport.parseWebhook(payload, rawBody, headers);
+
+    expect(events).toHaveLength(7);
+    expect(events[0]).toEqual({
+      providerMessageId: "sg-msg-1",
+      status: "bounced",
+      bounceType: "hard",
+      recipient: "hard@example.com",
+      timestamp: new Date(1700000100 * 1000),
+      metadata: { reason: "550 User unknown", bounceType: "bounce" },
+    });
+    expect(events[1]).toMatchObject({
+      providerMessageId: "sg-msg-2",
+      status: "bounced",
+      bounceType: "soft",
+      recipient: "blocked@example.com",
+    });
+    expect(events[2]).toMatchObject({
+      providerMessageId: "sg-msg-3",
+      status: "bounced",
+      bounceType: "soft",
+      recipient: "deferred@example.com",
+    });
+    expect(events[3]).toMatchObject({
+      providerMessageId: "sg-msg-4",
+      status: "complained",
+      recipient: "spam@example.com",
+    });
+    expect(events[4]).toMatchObject({
+      providerMessageId: "sg-msg-5",
+      status: "unsubscribed",
+      recipient: "unsub@example.com",
+    });
+    expect(events[5]).toMatchObject({
+      providerMessageId: "sg-msg-6",
+      status: "opened",
+      recipient: "open@example.com",
+    });
+    expect(events[6]).toMatchObject({
+      providerMessageId: "sg-msg-7",
+      status: "clicked",
+      recipient: "click@example.com",
+      metadata: { url: "https://example.com/docs" },
+    });
+
+    // Rejects forged webhook in parseWebhook too
+    expect(await transport.parseWebhook(payload, rawBody, {})).toEqual([]);
   });
 });
