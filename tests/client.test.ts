@@ -543,15 +543,17 @@ describe("NotifkitClient", () => {
       );
     });
 
-    it("markMessageRead and markAllMessagesRead POST to the inbox", async () => {
+    it("markMessageRead, markMessageUnread and markAllMessagesRead POST to the inbox", async () => {
       const fetchMock = stubFetch({});
       await client().markMessageRead("usr_1", "msg_1");
+      await client().markMessageUnread("usr_1", "msg_1");
       await client().markAllMessagesRead("usr_1");
 
-      const [one, all] = [callArgs(fetchMock, 0), callArgs(fetchMock, 1)];
-      expect(one.url).toBe("https://api.test/v1/users/usr_1/messages/msg_1/read");
-      expect(all.url).toBe("https://api.test/v1/users/usr_1/messages/read");
-      expect([one.init.method, all.init.method]).toEqual(["POST", "POST"]);
+      const [one, unread, all] = [0, 1, 2].map((i) => callArgs(fetchMock, i));
+      expect(one!.url).toBe("https://api.test/v1/users/usr_1/messages/msg_1/read");
+      expect(unread!.url).toBe("https://api.test/v1/users/usr_1/messages/msg_1/unread");
+      expect(all!.url).toBe("https://api.test/v1/users/usr_1/messages/read");
+      expect([one, unread, all].map((c) => c!.init.method)).toEqual(["POST", "POST", "POST"]);
     });
 
     it("updateUserPreferences PATCHes /v1/users/:id/preferences", async () => {

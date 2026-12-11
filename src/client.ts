@@ -480,6 +480,17 @@ export class NotifkitClient {
     );
   }
 
+  /** Mark one in-app message unread again. */
+  async markMessageUnread(
+    userId: string,
+    messageId: string,
+  ): Promise<{ id: string; readAt: null }> {
+    return this.request(
+      `/v1/users/${encodeURIComponent(userId)}/messages/${encodeURIComponent(messageId)}/unread`,
+      "POST",
+    );
+  }
+
   /** Mark every in-app message of a user read. */
   async markAllMessagesRead(userId: string): Promise<{ updated: number }> {
     return this.request(`/v1/users/${encodeURIComponent(userId)}/messages/read`, "POST");

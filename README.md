@@ -129,13 +129,13 @@ const { messages, unreadCount } = await notifkit.getUserMessages("usr_1", { unre
 await notifkit.markMessageRead("usr_1", messages[0].id);
 ```
 
-Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/:messageId/read` and `POST /v1/users/:id/messages/read`. Messages are kept until `INBOX_RETENTION_DAYS` (unset keeps them forever).
+Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/read` to mark all read, and `POST /v1/users/:id/messages/:messageId/read` or `/unread`. Messages are kept until `INBOX_RETENTION_DAYS` (unset keeps them forever).
 
 If you register your own `in-app` transport, it is used instead. When services run as separate processes, pass it to the enricher, engine, scheduler and delivery services alike: the first three use it to decide whether a user without an in-app contact goes to the built-in inbox.
 
 ### From the browser
 
-The browser can read its own inbox without an API key, at `GET /v1/inbox/:userId/messages`, `POST /v1/inbox/:userId/messages/:messageId/read` and `POST /v1/inbox/:userId/messages/read`, sending the project id in `x-project-id`.
+The browser can use its own inbox without an API key: the same routes under `/v1/inbox/:userId` instead of `/v1/users/:id`, sending the project id in `x-project-id`.
 
 Without an inbox secret, anyone who knows a project id and a user id can read that inbox, and the project id is not hidden (unsubscribe links carry it). Set a secret in production:
 

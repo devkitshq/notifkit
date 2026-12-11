@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { inAppMessages, users } from "@/db/schema.js";
 import { sendJson } from "../http.js";
 import type { RouteContext } from "../router.js";
@@ -76,25 +76,26 @@ export function createMessagesHandlers(deps: Deps) {
     });
   }
 
-  async function markMessageRead(
-    _req: IncomingMessage,
-    res: ServerResponse,
-    ctx: RouteContext,
-  ): Promise<void> {
-    const { messageId } = ctx.params;
-    const user = await findUser(res, ctx);
-    if (!user) return;
+  function markMessage(readAt: SQL | null) {
+    return async (_req: IncomingMessage, res: ServerResponse, ctx: RouteContext): Promise<void> => {
+      const { messageId } = ctx.params;
+      const user = await findUser(res, ctx);
+      if (!user) return;
 
-    const [row] = isUuid(messageId)
-      ? await deps.db
-          .update(inAppMessages)
-          .set({ readAt: sql`coalesce(${inAppMessages.readAt}, now())` })
-          .where(and(eq(inAppMessages.id, messageId), eq(inAppMessages.userId, user)))
-          .returning({ id: inAppMessages.id, readAt: inAppMessages.readAt })
-      : [];
-    if (!row) return sendJson(res, 404, { error: "message_not_found", id: messageId });
-    sendJson(res, 200, row);
+      const [row] = isUuid(messageId)
+        ? await deps.db
+            .update(inAppMessages)
+            .set({ readAt })
+            .where(and(eq(inAppMessages.id, messageId), eq(inAppMessages.userId, user)))
+            .returning({ id: inAppMessages.id, readAt: inAppMessages.readAt })
+        : [];
+      if (!row) return sendJson(res, 404, { error: "message_not_found", id: messageId });
+      sendJson(res, 200, row);
+    };
   }
+
+  const markMessageRead = markMessage(sql`coalesce(${inAppMessages.readAt}, now())`);
+  const markMessageUnread = markMessage(null);
 
   async function markAllMessagesRead(
     _req: IncomingMessage,
@@ -112,5 +113,5 @@ export function createMessagesHandlers(deps: Deps) {
     sendJson(res, 200, { updated: rows.length });
   }
 
-  return { listUserMessages, markMessageRead, markAllMessagesRead };
+  return { listUserMessages, markMessageRead, markMessageUnread, markAllMessagesRead };
 }

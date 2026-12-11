@@ -123,6 +123,20 @@ describe("in-app inbox", () => {
     expect(after.messages.find((m: any) => m.id === messages[0].id).readAt).toBe(read.body.readAt);
   });
 
+  it("marks a read message unread again", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    await send(api, "u1", "Ada");
+    const { messages } = await inboxOf(api, "u1", 1);
+    await api("POST", `/v1/users/u1/messages/${messages[0].id}/read`);
+
+    const res = await api("POST", `/v1/users/u1/messages/${messages[0].id}/unread`);
+    expect([res.status, res.body]).toEqual([200, { id: messages[0].id, readAt: null }]);
+    expect((await inbox(api, "u1")).unreadCount).toBe(1);
+    const missing = await api("POST", `/v1/users/u1/messages/${randomUUID()}/unread`);
+    expect([missing.status, missing.body.error]).toEqual([404, "message_not_found"]);
+  });
+
   it("keeps each user's and project's messages apart", async () => {
     const a = await project();
     const b = await project();
