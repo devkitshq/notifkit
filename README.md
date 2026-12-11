@@ -120,6 +120,40 @@ class MyTransport implements Transport {
 }
 ```
 
+## In-app messages
+
+The `in-app` channel needs no provider and no contact: notifkit stores each message, and your app fetches and displays it.
+
+```ts
+await notifkit.notify({ user: "usr_1", template: "welcome", channels: ["email", "in-app"] });
+
+const { messages, unreadCount } = await notifkit.getUserMessages("usr_1", { read: false });
+await notifkit.markMessageRead("usr_1", messages[0].id);
+```
+
+Lists and bulk calls take the same filters, all of which must match: `read`, `templateId`, `since` and `until` (ISO times), `content` (JSON the message content must contain, such as `{"tags":["billing"]}`) and `ids` (up to 100, comma-separated over REST). An unknown or malformed filter is refused with 400.
+
+Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/read` to mark all (or the filtered ones) read, `POST /v1/users/:id/messages/:messageId/read` or `/unread`, and `DELETE /v1/users/:id/messages/:messageId`, or `DELETE /v1/users/:id/messages` to delete all (or the filtered ones). Messages are kept until `INBOX_RETENTION_DAYS` (unset keeps them forever).
+
+If you register your own `in-app` transport, it is used instead. When services run as separate processes, pass it to the enricher, engine, scheduler and delivery services alike: the first three use it to decide whether a user without an in-app contact goes to the built-in inbox.
+
+### From the browser
+
+The browser can use its own inbox without an API key: the same routes under `/v1/inbox/:userId` instead of `/v1/users/:id`, sending the project id in `x-project-id`.
+
+Without an inbox secret, anyone who knows a project id and a user id can read that inbox, and the project id is not hidden (unsubscribe links carry it). Set a secret in production:
+
+```ts
+// a client made with ADMIN_API_KEY; the secret needs 32+ characters
+await admin.updateProject(projectId, { inboxSecret: process.env.INBOX_SECRET });
+
+// your backend, for the signed-in user
+import { inboxUserHash } from "notifkit";
+const userHash = inboxUserHash(process.env.INBOX_SECRET, user.id);
+```
+
+The browser then sends `x-user-hash: <userHash>` with each call; requests without the right hash get 401. The hash is a hex HMAC-SHA256 of the user id, so any backend language can compute it. Set `inboxSecret: null` to turn the check off again.
+
 ## Run it from your AI agent
 
 Connect the notifkit MCP server to Claude Code, Cursor, or any MCP client:

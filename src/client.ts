@@ -15,6 +15,8 @@ import type {
   UserResponse,
   UserDetailResponse,
   UserProfileResponse,
+  InAppMessageRecord,
+  InAppMessageFilter,
   WorkflowDefinitionRecord,
   WorkflowInstanceRecord,
   NotificationLogRecord,
@@ -448,6 +450,73 @@ export class NotifkitClient {
     preferences: Preferences,
   ): Promise<{ id: string; preferences: Preferences }> {
     return this.request(`/v1/users/${encodeURIComponent(id)}/preferences`, "PATCH", preferences);
+  }
+
+  // In-app Inbox
+
+  /** List a user's in-app messages, newest first, with their unread count. */
+  async getUserMessages(
+    userId: string,
+    options?: InAppMessageFilter & { limit?: number; cursor?: string },
+  ): Promise<{ messages: InAppMessageRecord[]; nextCursor: string | null; unreadCount: number }> {
+    return this.request(this.messagesPath(userId, "", options), "GET");
+  }
+
+  private messagesPath(userId: string, suffix: string, query: object = {}): string {
+    const params = new URLSearchParams();
+    for (const [key, v] of Object.entries(query)) {
+      if (v == null) continue;
+      params.set(
+        key,
+        v instanceof Date
+          ? v.toISOString()
+          : Array.isArray(v)
+            ? v.join(",")
+            : typeof v === "object"
+              ? JSON.stringify(v)
+              : String(v),
+      );
+    }
+    const qs = params.toString();
+    return `/v1/users/${encodeURIComponent(userId)}/messages${suffix}${qs ? `?${qs}` : ""}`;
+  }
+
+  /** Mark one in-app message read. Reading it again keeps the first time. */
+  async markMessageRead(
+    userId: string,
+    messageId: string,
+  ): Promise<{ id: string; readAt: string }> {
+    return this.request(
+      `/v1/users/${encodeURIComponent(userId)}/messages/${encodeURIComponent(messageId)}/read`,
+      "POST",
+    );
+  }
+
+  /** Mark one in-app message unread again. */
+  async markMessageUnread(
+    userId: string,
+    messageId: string,
+  ): Promise<{ id: string; readAt: null }> {
+    return this.request(
+      `/v1/users/${encodeURIComponent(userId)}/messages/${encodeURIComponent(messageId)}/unread`,
+      "POST",
+    );
+  }
+
+  /** Mark every in-app message of a user read, or only those matching `filter`. */
+  async markAllMessagesRead(
+    userId: string,
+    filter?: InAppMessageFilter,
+  ): Promise<{ updated: number }> {
+    return this.request(this.messagesPath(userId, "/read", filter), "POST");
+  }
+
+  async deleteMessage(userId: string, messageId: string): Promise<void> {
+    return this.request(this.messagesPath(userId, `/${encodeURIComponent(messageId)}`), "DELETE");
+  }
+
+  async deleteMessages(userId: string, filter?: InAppMessageFilter): Promise<{ deleted: number }> {
+    return this.request(this.messagesPath(userId, "", filter), "DELETE");
   }
 
   // Templates Querying

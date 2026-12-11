@@ -210,39 +210,42 @@ export function parseDlqEntry(id: string, rawFields: string[]): DlqEntry {
 
 /** Postgres errors on a non-uuid in a uuid column; callers answer 404 instead. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const isUuid = (v: string | undefined): v is string =>
-  typeof v === "string" && UUID_RE.test(v);
+export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
 
 /** Opaque position in the delivery log: a row's full-precision timestamp and id. */
 export function encodeLogCursor(ts: string, id: string): string {
   return Buffer.from(JSON.stringify([ts, id])).toString("base64url");
 }
 
+const CURSOR_TS_RE =
+  /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d{1,6})?(Z|[+-](0\d|1[0-5])(:?[0-5]\d){0,2})$/;
+
+function isCursorTime(ts: string): boolean {
+  const m = CURSOR_TS_RE.exec(ts);
+  if (!m || m[1] === "0000") return false;
+  const ms = Date.parse(`${m[1]}T${m[2]}Z`);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().startsWith(`${m[1]}T${m[2]}`);
+}
+
 export function decodeLogCursor(
   cursor: string | null | undefined,
 ): { ts: string; id: string } | null {
   if (!cursor) return null;
-  // Cursors handed out before this format were a millisecond timestamp.
+  let ts: unknown;
+  let id: unknown;
   if (/^\d+$/.test(cursor)) {
-    return {
-      ts: new Date(Number(cursor)).toISOString(),
-      id: "ffffffff-ffff-ffff-ffff-ffffffffffff",
-    };
-  }
-  try {
-    const [ts, id] = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
-    if (
-      typeof ts === "string" &&
-      typeof id === "string" &&
-      !Number.isNaN(Date.parse(ts)) &&
-      /^[0-9a-f-]{36}$/i.test(id)
-    ) {
-      return { ts, id };
+    // Cursors handed out before this format were a millisecond timestamp.
+    const date = new Date(Number(cursor));
+    if (Number.isNaN(date.getTime())) return null;
+    [ts, id] = [date.toISOString(), "ffffffff-ffff-ffff-ffff-ffffffffffff"];
+  } else {
+    try {
+      [ts, id] = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    } catch {
+      return null;
     }
-  } catch {
-    // fall through
   }
-  return null;
+  return typeof ts === "string" && isUuid(id) && isCursorTime(ts) ? { ts, id } : null;
 }
 
 /** A LIKE pattern matching `term` anywhere, its own wildcards escaped. */
