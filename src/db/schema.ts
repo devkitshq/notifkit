@@ -29,6 +29,7 @@ export const projects = pgTable("projects", {
   rateLimitRpm: integer("rate_limit_rpm"),
   throttleLimit: integer("throttle_limit"),
   throttleWindowHours: integer("throttle_window_hours"),
+  inboxSecret: text("inbox_secret"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

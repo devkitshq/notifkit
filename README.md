@@ -133,6 +133,23 @@ Call these from your backend; API keys must not reach the browser. Over REST: `G
 
 If you register your own `in-app` transport, it is used instead. When services run as separate processes, pass it to the enricher, engine, scheduler and delivery services alike: the first three use it to decide whether a user without an in-app contact goes to the built-in inbox.
 
+### From the browser
+
+The browser can read its own inbox without an API key, at `GET /v1/inbox/:userId/messages`, `POST /v1/inbox/:userId/messages/:messageId/read` and `POST /v1/inbox/:userId/messages/read`, sending the project id in `x-project-id`.
+
+Without an inbox secret, anyone who knows a project id and a user id can read that inbox, and the project id is not hidden (unsubscribe links carry it). Set a secret in production:
+
+```ts
+// a client made with ADMIN_API_KEY; the secret needs 32+ characters
+await admin.updateProject(projectId, { inboxSecret: process.env.INBOX_SECRET });
+
+// your backend, for the signed-in user
+import { inboxUserHash } from "notifkit";
+const userHash = inboxUserHash(process.env.INBOX_SECRET, user.id);
+```
+
+The browser then sends `x-user-hash: <userHash>` with each call; requests without the right hash get 401. The hash is a hex HMAC-SHA256 of the user id, so any backend language can compute it. Set `inboxSecret: null` to turn the check off again.
+
 ## Run it from your AI agent
 
 Connect the notifkit MCP server to Claude Code, Cursor, or any MCP client:

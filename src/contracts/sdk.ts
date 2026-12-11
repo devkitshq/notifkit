@@ -279,6 +279,7 @@ export const UpdateProjectSchema = z.object({
   rateLimitRpm: z.number().nullable().optional(),
   throttleLimit: z.number().nullable().optional(),
   throttleWindowHours: z.number().nullable().optional(),
+  inboxSecret: z.string().min(32).nullable().optional(),
 });
 export type UpdateProjectInput = z.infer<typeof UpdateProjectSchema>;
 

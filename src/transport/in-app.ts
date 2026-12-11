@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@/db/index.js";
 import type { NotificationDispatchedPayload } from "@/contracts/index.js";
@@ -49,4 +50,14 @@ export function withInbox<T extends { channel: string }>(contacts: T[], userId: 
     return contacts;
   }
   return [...contacts, { id: `in-app:${userId}`, channel: "in-app", target: userId, active: true }];
+}
+
+export function inboxUserHash(secret: string, userId: string): string {
+  return createHmac("sha256", secret).update(userId).digest("hex");
+}
+
+export function isInboxUserHash(secret: string, userId: string, hash: unknown): boolean {
+  const expected = Buffer.from(inboxUserHash(secret, userId));
+  const given = Buffer.from(typeof hash === "string" ? hash : "");
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }

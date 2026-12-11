@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { useInfra, waitFor } from "./support/infra.js";
 import { RecordingTransport, apiClient, startNotifkit, type Api } from "./support/pipeline.js";
 import { transportRegistry } from "@/transport/index.js";
@@ -270,6 +270,79 @@ describe("in-app inbox", () => {
     await waitFor("in-app log", async () => {
       const { logs } = (await api("GET", "/v1/users/u1/details")).body;
       return logs?.some((l: any) => l.channel === "in-app" && l.status === "delivered");
+    });
+  });
+
+  describe("from the browser", () => {
+    const hash = (secret: string, user: string) =>
+      createHmac("sha256", secret).update(user).digest("hex");
+
+    it("reads and marks the inbox by user id when the project has no secret", async () => {
+      const { id, api } = await project();
+      await addUser(api, { id: "u1" });
+      await send(api, "u1", "Ada");
+      const { messages } = await inboxOf(api, "u1", 1);
+      const browser = apiClient(app.baseUrl, undefined, { "x-project-id": id });
+
+      const list = await browser("GET", "/v1/inbox/u1/messages");
+      expect([list.status, list.body.messages[0]?.id]).toEqual([200, messages[0].id]);
+      expect((await browser("POST", `/v1/inbox/u1/messages/${messages[0].id}/read`)).status).toBe(
+        200,
+      );
+      expect((await browser("POST", "/v1/inbox/u1/messages/read")).body).toEqual({ updated: 0 });
+    });
+
+    it("requires the user's hash once the project has a secret", async () => {
+      const { id, api } = await project();
+      const secret = "s".repeat(32);
+      expect((await app.admin("PATCH", `/v1/projects/${id}`, { inboxSecret: secret })).status).toBe(
+        200,
+      );
+      await addUser(api, { id: "u1" });
+      await send(api, "u1", "Ada");
+      await inboxOf(api, "u1", 1);
+      const browser = apiClient(app.baseUrl, undefined, { "x-project-id": id });
+      const as = (h: string) => ({ "x-user-hash": h });
+
+      for (const headers of [{}, as(hash(secret, "u2")), as("not-a-hash")]) {
+        const res = await browser("GET", "/v1/inbox/u1/messages", undefined, headers);
+        expect(res.status).toBe(401);
+      }
+      const ok = await browser("GET", "/v1/inbox/u1/messages", undefined, as(hash(secret, "u1")));
+      expect([ok.status, ok.body.messages.length]).toEqual([200, 1]);
+      const read = await browser(
+        "POST",
+        "/v1/inbox/u1/messages/read",
+        undefined,
+        as(hash(secret, "u1")),
+      );
+      expect(read.body).toEqual({ updated: 1 });
+    });
+
+    it("rejects a missing or unknown project", async () => {
+      const { api } = await project();
+      await addUser(api, { id: "u1" });
+      const cases: Record<string, string>[] = [
+        {},
+        { "x-project-id": randomUUID() },
+        { "x-project-id": "nope" },
+      ];
+      for (const headers of cases) {
+        const res = await apiClient(
+          app.baseUrl,
+          undefined,
+          headers,
+        )("GET", "/v1/inbox/u1/messages");
+        expect(res.status).toBe(401);
+      }
+    });
+
+    it("never hands the secret back and refuses a short one", async () => {
+      const { id } = await project();
+      const short = await app.admin("PATCH", `/v1/projects/${id}`, { inboxSecret: "short" });
+      expect(short.status).toBe(400);
+      await app.admin("PATCH", `/v1/projects/${id}`, { inboxSecret: "s".repeat(32) });
+      expect(JSON.stringify((await app.admin("GET", "/v1/projects")).body)).not.toContain("sss");
     });
   });
 

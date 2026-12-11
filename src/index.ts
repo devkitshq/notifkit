@@ -12,6 +12,7 @@ export * from "./repositories/index.js";
 export * from "./shared/index.js";
 export * from "./templates/index.js";
 export * from "./transport/index.js";
+export { inboxUserHash } from "./transport/in-app.js";
 export * from "./unsubscribe/index.js";
 export * from "./workers/index.js";
 export * from "./workflows/index.js";

@@ -66,6 +66,7 @@ export class ProjectRepository {
       rateLimitRpm?: number | null;
       throttleLimit?: number | null;
       throttleWindowHours?: number | null;
+      inboxSecret?: string | null;
     },
   ): Promise<boolean> {
     const result = await this.db

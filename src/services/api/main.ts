@@ -28,6 +28,8 @@ import { eq } from "drizzle-orm";
 import { randomBytes, timingSafeEqual, createHash } from "node:crypto";
 import { LRUCache } from "@/shared/index.js";
 import { transportRegistry } from "@/transport/index.js";
+import { isInboxUserHash } from "@/transport/in-app.js";
+import { isUuid } from "./handlers/shared.js";
 import type { Redis } from "@/redis/index.js";
 import { z } from "zod";
 import { ApiRateLimiter } from "@/rate-limiter/index.js";
@@ -210,6 +212,9 @@ export async function startApiServer() {
     .get("/v1/users/:id/messages", h.listUserMessages)
     .post("/v1/users/:id/messages/read", h.markAllMessagesRead)
     .post("/v1/users/:id/messages/:messageId/read", h.markMessageRead)
+    .get("/v1/inbox/:id/messages", h.listUserMessages)
+    .post("/v1/inbox/:id/messages/read", h.markAllMessagesRead)
+    .post("/v1/inbox/:id/messages/:messageId/read", h.markMessageRead)
     .post("/v1/notify", h.notify)
     .get("/v1/notifications/scheduled", h.getScheduledMessages)
     .get("/v1/notifications/logs", h.getNotificationLogs)
@@ -292,7 +297,7 @@ export async function startApiServer() {
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Content-Type, Authorization, x-api-key, x-project-id, x-idempotency-key",
+      "Content-Type, Authorization, x-api-key, x-project-id, x-idempotency-key, x-user-hash",
     );
 
     if (req.method === "OPTIONS") {
@@ -316,12 +321,14 @@ export async function startApiServer() {
     // Reached from a mail client; the signed token in the URL is the credential.
     const isPublicUnsubscribe = pathname === "/v1/unsubscribe";
     const isPublicAuth = pathname === "/v1/auth/login";
+    const isPublicInbox = pathname.startsWith("/v1/inbox/");
 
     if (
       pathname.startsWith("/v1/") &&
       !isProjectManagement &&
       !isPublicUnsubscribe &&
-      !isPublicAuth
+      !isPublicAuth &&
+      !isPublicInbox
     ) {
       let token = extractAuthToken(req);
       if (!token && searchParams().has("token")) {
@@ -469,6 +476,20 @@ export async function startApiServer() {
       }
     }
 
+    if (isPublicInbox) {
+      const clientIp = getClientIp(req, config.TRUST_PROXY);
+      try {
+        const count = await redis.native.countRequest(`rate-limit:api:inbox:${clientIp}`, 60);
+        if (count > 300) {
+          res.setHeader("Retry-After", "60");
+          sendJson(res, 429, { error: "too_many_requests" });
+          return;
+        }
+      } catch (err) {
+        logger.warn({ err }, "inbox rate limit unavailable — allowing request");
+      }
+    }
+
     // Per-IP cap against brute force; each attempt also costs a scrypt hash.
     if (isPublicAuth) {
       const clientIp = getClientIp(req, config.TRUST_PROXY);
@@ -493,6 +514,27 @@ export async function startApiServer() {
     if (!route) {
       sendJson(res, 404, { error: "not_found" });
       return;
+    }
+
+    if (isPublicInbox) {
+      const inboxProject = req.headers["x-project-id"];
+      const [project] = isUuid(inboxProject)
+        ? await db
+            .select({ id: projects.id, inboxSecret: projects.inboxSecret })
+            .from(projects)
+            .where(eq(projects.id, inboxProject))
+            .limit(1)
+        : [];
+      const userId = route.params.id ?? "";
+      if (
+        !project ||
+        (project.inboxSecret &&
+          !isInboxUserHash(project.inboxSecret, userId, req.headers["x-user-hash"]))
+      ) {
+        sendJson(res, 401, { error: "unauthorized" });
+        return;
+      }
+      projectId = project.id;
     }
 
     const ctx = {

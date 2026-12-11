@@ -1,5 +1,5 @@
 {
-  "id": "572eab41-cd13-40ef-9e00-db25967eba28",
+  "id": "65b5a91b-936b-4918-8161-451b9d2319ff",
   "prevId": "a08ce64c-d8eb-4319-8376-92b7dc315bc3",
   "version": "7",
   "dialect": "postgresql",
@@ -686,6 +686,12 @@
         "throttle_window_hours": {
           "name": "throttle_window_hours",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "inbox_secret": {
+          "name": "inbox_secret",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
