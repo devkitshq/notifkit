@@ -18,16 +18,24 @@ export class InAppTransport implements Transport {
       .limit(1);
     if (!user) return { success: false, error: "user not found", retryable: false };
 
-    // A replayed task keeps its id, so it can't show up in the inbox twice.
-    await this.db
-      .insert(inAppMessages)
-      .values({
-        userId: user.id,
-        taskId: task.taskId,
-        templateId: task.templateId,
-        content: task.renderedContent.content,
-      })
-      .onConflictDoNothing({ target: inAppMessages.taskId });
+    try {
+      // A replayed task keeps its id, so it can't show up in the inbox twice.
+      await this.db
+        .insert(inAppMessages)
+        .values({
+          userId: user.id,
+          taskId: task.taskId,
+          templateId: task.templateId,
+          content: task.renderedContent.content,
+        })
+        .onConflictDoNothing({ target: inAppMessages.taskId });
+    } catch (err: any) {
+      const code: unknown = (err?.cause ?? err)?.code;
+      if (typeof code === "string" && /^2[23]/.test(code)) {
+        return { success: false, error: err.cause?.message ?? err.message, retryable: false };
+      }
+      throw err;
+    }
     return { success: true, providerMessageId: task.taskId };
   }
 }

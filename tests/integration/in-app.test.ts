@@ -222,6 +222,57 @@ describe("in-app inbox", () => {
     expect(rows).toHaveLength(1);
   });
 
+  it("gives up on content Postgres can't store, without retrying", async () => {
+    const { id, api } = await project();
+    await addUser(api, { id: "u1" });
+    const result = await new InAppTransport(infra.db).send({
+      projectId: id,
+      recipientId: "u1",
+      taskId: randomUUID(),
+      templateId: "welcome",
+      renderedContent: { content: { title: "a\u0000b" } },
+    } as any);
+    expect(result).toMatchObject({ success: false, retryable: false });
+  });
+
+  it("delivers a scheduled message when its time comes", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    await send(api, "u1", "Ada", { sendAt: new Date(Date.now() + 2_000).toISOString() });
+    let body: any;
+    await waitFor(
+      "scheduled inbox message",
+      async () => (body = await inbox(api, "u1")).messages?.length === 1,
+      20_000,
+    );
+    expect(body.messages[0].content.title).toBe("Hi Ada");
+  }, 30_000);
+
+  it("treats a junk cursor as the first page", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    const cursor = (ts: string, id: string) =>
+      Buffer.from(JSON.stringify([ts, id])).toString("base64url");
+    for (const junk of [
+      cursor("2026-01-01 00:00:00+00", "-".repeat(36)),
+      cursor("2026-02-31 00:00:00+00", randomUUID()),
+      cursor("1", randomUUID()),
+    ]) {
+      const res = await api("GET", `/v1/users/u1/messages?cursor=${junk}`);
+      expect([res.status, res.body.messages]).toEqual([200, []]);
+    }
+  });
+
+  it("shows inbox sends in the user's delivery logs", async () => {
+    const { api } = await project();
+    await addUser(api, { id: "u1" });
+    await send(api, "u1", "Ada");
+    await waitFor("in-app log", async () => {
+      const { logs } = (await api("GET", "/v1/users/u1/details")).body;
+      return logs?.some((l: any) => l.channel === "in-app" && l.status === "delivered");
+    });
+  });
+
   // Last: the registry is process-wide and has no way to unregister.
   it("leaves in-app sends to a registered provider", async () => {
     const custom = new RecordingTransport("in-app");

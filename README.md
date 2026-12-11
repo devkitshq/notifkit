@@ -129,7 +129,9 @@ const { messages, unreadCount } = await notifkit.getUserMessages("usr_1", { unre
 await notifkit.markMessageRead("usr_1", messages[0].id);
 ```
 
-Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/:messageId/read` and `POST /v1/users/:id/messages/read`. If you register your own `in-app` transport, it is used instead.
+Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/:messageId/read` and `POST /v1/users/:id/messages/read`. Messages are kept until `INBOX_RETENTION_DAYS` (unset keeps them forever).
+
+If you register your own `in-app` transport, it is used instead. When services run as separate processes, pass it to the enricher, engine, scheduler and delivery services alike: the first three use it to decide whether a user without an in-app contact goes to the built-in inbox.
 
 ## Run it from your AI agent
 
