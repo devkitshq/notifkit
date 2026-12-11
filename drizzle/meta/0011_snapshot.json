@@ -1,5 +1,5 @@
 {
-  "id": "44af5f33-aed7-4298-8118-cad0d3574925",
+  "id": "7da17f00-06d3-4c8d-8db2-bda31565907f",
   "prevId": "a08ce64c-d8eb-4319-8376-92b7dc315bc3",
   "version": "7",
   "dialect": "postgresql",
@@ -282,6 +282,34 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "in_app_messages_user_unread_idx": {
+          "name": "in_app_messages_user_unread_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"in_app_messages\".\"read_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

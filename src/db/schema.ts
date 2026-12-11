@@ -378,6 +378,10 @@ export const inAppMessages = pgTable(
   },
   (table) => ({
     userTimeIdx: index("in_app_messages_user_time_idx").on(table.userId, table.createdAt, table.id),
+    // Unread count and ?unread=true read only these rows, not the user's whole history.
+    userUnreadIdx: index("in_app_messages_user_unread_idx")
+      .on(table.userId, table.createdAt, table.id)
+      .where(sql`${table.readAt} IS NULL`),
   }),
 );
 

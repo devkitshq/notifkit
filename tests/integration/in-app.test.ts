@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { useInfra, waitFor } from "./support/infra.js";
 import { RecordingTransport, apiClient, startNotifkit, type Api } from "./support/pipeline.js";
 import { transportRegistry } from "@/transport/index.js";
+import { InAppTransport } from "@/transport/in-app.js";
 
 describe("in-app inbox", () => {
   const infra = useInfra();
@@ -201,6 +202,24 @@ describe("in-app inbox", () => {
     expect((await api("DELETE", "/v1/users/u1")).status).toBe(204);
     const rows = await infra.sql`SELECT 1 FROM in_app_messages WHERE id = ${messages[0].id}`;
     expect(rows).toHaveLength(0);
+  });
+
+  it("stores a replayed task once", async () => {
+    const { id, api } = await project();
+    await addUser(api, { id: "u1" });
+    const transport = new InAppTransport(infra.db);
+    const task = {
+      projectId: id,
+      recipientId: "u1",
+      taskId: randomUUID(),
+      templateId: "welcome",
+      renderedContent: { content: { title: "Hi" } },
+    } as any;
+
+    expect(await transport.send(task)).toMatchObject({ success: true });
+    expect(await transport.send(task)).toMatchObject({ success: true });
+    const rows = await infra.sql`SELECT 1 FROM in_app_messages WHERE task_id = ${task.taskId}`;
+    expect(rows).toHaveLength(1);
   });
 
   // Last: the registry is process-wide and has no way to unregister.
