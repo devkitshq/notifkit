@@ -16,6 +16,7 @@ import type {
   UserDetailResponse,
   UserProfileResponse,
   InAppMessageRecord,
+  InAppMessageFilter,
   WorkflowDefinitionRecord,
   WorkflowInstanceRecord,
   NotificationLogRecord,
@@ -456,17 +457,28 @@ export class NotifkitClient {
   /** List a user's in-app messages, newest first, with their unread count. */
   async getUserMessages(
     userId: string,
-    options?: { limit?: number; cursor?: string; unread?: boolean },
+    options?: InAppMessageFilter & { limit?: number; cursor?: string },
   ): Promise<{ messages: InAppMessageRecord[]; nextCursor: string | null; unreadCount: number }> {
+    return this.request(this.messagesPath(userId, "", options), "GET");
+  }
+
+  private messagesPath(userId: string, suffix: string, query: object = {}): string {
     const params = new URLSearchParams();
-    if (options?.limit) params.set("limit", options.limit.toString());
-    if (options?.cursor) params.set("cursor", options.cursor);
-    if (options?.unread) params.set("unread", "true");
+    for (const [key, v] of Object.entries(query)) {
+      if (v == null) continue;
+      params.set(
+        key,
+        v instanceof Date
+          ? v.toISOString()
+          : Array.isArray(v)
+            ? v.join(",")
+            : typeof v === "object"
+              ? JSON.stringify(v)
+              : String(v),
+      );
+    }
     const qs = params.toString();
-    return this.request(
-      `/v1/users/${encodeURIComponent(userId)}/messages${qs ? `?${qs}` : ""}`,
-      "GET",
-    );
+    return `/v1/users/${encodeURIComponent(userId)}/messages${suffix}${qs ? `?${qs}` : ""}`;
   }
 
   /** Mark one in-app message read. Reading it again keeps the first time. */
@@ -491,9 +503,12 @@ export class NotifkitClient {
     );
   }
 
-  /** Mark every in-app message of a user read. */
-  async markAllMessagesRead(userId: string): Promise<{ updated: number }> {
-    return this.request(`/v1/users/${encodeURIComponent(userId)}/messages/read`, "POST");
+  /** Mark every in-app message of a user read, or only those matching `filter`. */
+  async markAllMessagesRead(
+    userId: string,
+    filter?: InAppMessageFilter,
+  ): Promise<{ updated: number }> {
+    return this.request(this.messagesPath(userId, "/read", filter), "POST");
   }
 
   // Templates Querying

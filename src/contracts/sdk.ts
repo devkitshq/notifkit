@@ -327,6 +327,15 @@ export interface InAppMessageRecord {
   createdAt: string;
 }
 
+export interface InAppMessageFilter {
+  read?: boolean;
+  templateId?: string;
+  since?: Date | string;
+  until?: Date | string;
+  content?: Record<string, unknown>;
+  ids?: string[];
+}
+
 export interface WorkflowDefinitionRecord {
   id: string;
   name: string;

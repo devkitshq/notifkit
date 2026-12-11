@@ -113,7 +113,7 @@ describe("in-app inbox", () => {
     // Reading it again keeps the first time.
     expect((await api("POST", path)).body).toEqual(read.body);
 
-    const unread = await inbox(api, "u1", "?unread=true");
+    const unread = await inbox(api, "u1", "?read=false");
     expect(unread.unreadCount).toBe(2);
     expect(unread.messages.map((m: any) => m.id)).not.toContain(messages[0].id);
 
@@ -135,6 +135,72 @@ describe("in-app inbox", () => {
     expect((await inbox(api, "u1")).unreadCount).toBe(1);
     const missing = await api("POST", `/v1/users/u1/messages/${randomUUID()}/unread`);
     expect([missing.status, missing.body.error]).toEqual([404, "message_not_found"]);
+  });
+
+  describe("filters", () => {
+    async function seeded() {
+      const { id, api } = await project();
+      await addUser(api, { id: "u1" });
+      const transport = new InAppTransport(infra.db);
+      for (const [templateId, content] of [
+        ["welcome", { title: "old", tags: ["news"] }],
+        ["welcome", { title: "read", tags: ["billing", "news"] }],
+        ["invoice", { title: "invoice", tags: ["billing"] }],
+      ] as const) {
+        await transport.send({
+          projectId: id,
+          recipientId: "u1",
+          taskId: randomUUID(),
+          templateId,
+          renderedContent: { content },
+        } as any);
+      }
+      await infra.sql`UPDATE in_app_messages SET created_at = '2026-01-01T00:00:00Z'
+        WHERE content->>'title' = 'old' AND user_id IN (SELECT id FROM users WHERE project_id = ${id})`;
+      const { messages } = await inbox(api, "u1");
+      const idOf = (title: string) => messages.find((m: any) => m.content.title === title).id;
+      await api("POST", `/v1/users/u1/messages/${idOf("read")}/read`);
+      const titles = async (query: string) =>
+        (await inbox(api, "u1", query)).messages.map((m: any) => m.content.title);
+      return { api, idOf, titles };
+    }
+
+    it("narrows the list by read state, template, time, content and id", async () => {
+      const { idOf, titles } = await seeded();
+      const billing = encodeURIComponent(JSON.stringify({ tags: ["billing"] }));
+      expect(await titles("?read=false")).toEqual(["invoice", "old"]);
+      expect(await titles("?read=true")).toEqual(["read"]);
+      expect(await titles("?templateId=invoice")).toEqual(["invoice"]);
+      expect(await titles("?since=2026-01-02T00:00:00Z")).toEqual(["invoice", "read"]);
+      expect(await titles("?until=2026-01-02T00:00:00Z")).toEqual(["old"]);
+      expect(await titles(`?content=${billing}`)).toEqual(["invoice", "read"]);
+      expect(await titles(`?ids=${idOf("invoice")},${idOf("old")}`)).toEqual(["invoice", "old"]);
+      expect(await titles(`?read=false&content=${billing}`)).toEqual(["invoice"]);
+    });
+
+    it("marks only the matching messages read", async () => {
+      const { api, titles } = await seeded();
+      const res = await api("POST", "/v1/users/u1/messages/read?templateId=welcome");
+      expect(res.body).toEqual({ updated: 1 });
+      expect(await titles("?read=false")).toEqual(["invoice"]);
+    });
+
+    it("refuses a filter it doesn't know or can't parse", async () => {
+      const { api, titles } = await seeded();
+      for (const query of [
+        "?read=maybe",
+        "?unread=true",
+        "?content=nope",
+        "?content=%5B1%5D",
+        "?ids=nope",
+        "?since=yesterday",
+      ]) {
+        const res = await api("GET", `/v1/users/u1/messages${query}`);
+        expect([query, res.status, res.body.error]).toEqual([query, 400, "validation_error"]);
+      }
+      expect((await api("POST", "/v1/users/u1/messages/read?raed=true")).status).toBe(400);
+      expect(await titles("?read=false")).toEqual(["invoice", "old"]);
+    });
   });
 
   it("keeps each user's and project's messages apart", async () => {

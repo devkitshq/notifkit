@@ -1,7 +1,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { and, count, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { z } from "zod";
 import { inAppMessages, users } from "@/db/schema.js";
-import { sendJson } from "../http.js";
+import { sendJson, sendValidationError } from "../http.js";
 import type { RouteContext } from "../router.js";
 import {
   type Deps,
@@ -11,6 +24,57 @@ import {
   isUuid,
   parseLimit,
 } from "./shared.js";
+
+function isJsonObject(s: string): boolean {
+  try {
+    const v = JSON.parse(s);
+    return typeof v === "object" && v !== null && !Array.isArray(v);
+  } catch {
+    return false;
+  }
+}
+
+const MessageFilterSchema = z.strictObject({
+  read: z.enum(["true", "false"]).optional(),
+  templateId: z.string().min(1).optional(),
+  since: z.coerce.date().optional(),
+  until: z.coerce.date().optional(),
+  content: z.string().refine(isJsonObject, "must be a JSON object").optional(),
+  ids: z
+    .string()
+    .refine((s) => {
+      const ids = s.split(",");
+      return ids.length <= 100 && ids.every(isUuid);
+    }, "must be up to 100 comma-separated message ids")
+    .optional(),
+});
+
+const ListQuerySchema = MessageFilterSchema.extend({
+  cursor: z.string().optional(),
+  limit: z.string().optional(),
+});
+
+function parseFilter(
+  res: ServerResponse,
+  ctx: RouteContext,
+  schema: typeof MessageFilterSchema = MessageFilterSchema,
+): SQL | undefined | null {
+  const parsed = schema.safeParse(Object.fromEntries(ctx.query));
+  if (!parsed.success) {
+    sendValidationError(res, parsed.error);
+    return null;
+  }
+  const f = parsed.data;
+  const m = inAppMessages;
+  return and(
+    f.read === undefined ? undefined : f.read === "true" ? isNotNull(m.readAt) : isNull(m.readAt),
+    f.templateId ? eq(m.templateId, f.templateId) : undefined,
+    f.since ? gte(m.createdAt, f.since) : undefined,
+    f.until ? lte(m.createdAt, f.until) : undefined,
+    f.content ? sql`${m.content} @> ${f.content}::jsonb` : undefined,
+    f.ids ? inArray(m.id, f.ids.split(",")) : undefined,
+  );
+}
 
 export function createMessagesHandlers(deps: Deps) {
   /** The caller's user, by internal id; answers 404 and returns undefined when there is none. */
@@ -30,6 +94,8 @@ export function createMessagesHandlers(deps: Deps) {
     res: ServerResponse,
     ctx: RouteContext,
   ): Promise<void> {
+    const filter = parseFilter(res, ctx, ListQuerySchema);
+    if (filter === null) return;
     const user = await findUser(res, ctx);
     if (!user) return;
 
@@ -56,7 +122,7 @@ export function createMessagesHandlers(deps: Deps) {
         .where(
           and(
             owned,
-            getQueryParam(ctx, "unread") === "true" ? unread : undefined,
+            filter,
             start
               ? sql`(${inAppMessages.createdAt}, ${inAppMessages.id}) < (${start.ts}::timestamptz, ${start.id}::uuid)`
               : undefined,
@@ -102,13 +168,15 @@ export function createMessagesHandlers(deps: Deps) {
     res: ServerResponse,
     ctx: RouteContext,
   ): Promise<void> {
+    const filter = parseFilter(res, ctx);
+    if (filter === null) return;
     const user = await findUser(res, ctx);
     if (!user) return;
 
     const rows = await deps.db
       .update(inAppMessages)
       .set({ readAt: sql`now()` })
-      .where(and(eq(inAppMessages.userId, user), isNull(inAppMessages.readAt)))
+      .where(and(eq(inAppMessages.userId, user), isNull(inAppMessages.readAt), filter))
       .returning({ id: inAppMessages.id });
     sendJson(res, 200, { updated: rows.length });
   }

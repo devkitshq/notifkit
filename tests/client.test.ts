@@ -536,10 +536,34 @@ describe("NotifkitClient", () => {
 
     it("getUserMessages GETs the inbox with its filters", async () => {
       const fetchMock = stubFetch({ messages: [], nextCursor: null, unreadCount: 0 });
-      await client().getUserMessages("a/b", { limit: 5, cursor: "c", unread: true });
+      await client().getUserMessages("a/b", {
+        limit: 5,
+        cursor: "c",
+        read: false,
+        since: new Date("2026-01-01T00:00:00Z"),
+        content: { tags: ["x"] },
+        ids: ["m1", "m2"],
+        templateId: undefined,
+      });
+
+      const url = new URL(callArgs(fetchMock).url);
+      expect(url.pathname).toBe("/v1/users/a%2Fb/messages");
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        limit: "5",
+        cursor: "c",
+        read: "false",
+        since: "2026-01-01T00:00:00.000Z",
+        content: '{"tags":["x"]}',
+        ids: "m1,m2",
+      });
+    });
+
+    it("markAllMessagesRead sends its filter", async () => {
+      const fetchMock = stubFetch({ updated: 0 });
+      await client().markAllMessagesRead("usr_1", { templateId: "welcome" });
 
       expect(callArgs(fetchMock).url).toBe(
-        "https://api.test/v1/users/a%2Fb/messages?limit=5&cursor=c&unread=true",
+        "https://api.test/v1/users/usr_1/messages/read?templateId=welcome",
       );
     });
 
