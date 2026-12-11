@@ -222,6 +222,18 @@ describe("in-app inbox", () => {
     expect(rows).toHaveLength(1);
   });
 
+  it("fails without retrying when the user is gone", async () => {
+    const { id } = await project();
+    const result = await new InAppTransport(infra.db).send({
+      projectId: id,
+      recipientId: "nobody",
+      taskId: randomUUID(),
+      templateId: "welcome",
+      renderedContent: { content: { title: "Hi" } },
+    } as any);
+    expect(result).toMatchObject({ success: false, error: "user not found", retryable: false });
+  });
+
   it("gives up on content Postgres can't store, without retrying", async () => {
     const { id, api } = await project();
     await addUser(api, { id: "u1" });

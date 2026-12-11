@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { Db } from "@/db/index.js";
 import type { NotificationDispatchedPayload } from "@/contracts/index.js";
 import { inAppMessages, users } from "@/db/schema.js";
@@ -12,24 +12,17 @@ export class InAppTransport implements Transport {
   constructor(private readonly db: Db) {}
 
   async send(task: NotificationDispatchedPayload): Promise<DeliveryResult> {
-    const [user] = await this.db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.projectId, task.projectId), eq(users.externalId, task.recipientId)))
-      .limit(1);
-    if (!user) return { success: false, error: "user not found", retryable: false };
-
     try {
-      // A replayed task keeps its id, so it can't show up in the inbox twice.
-      await this.db
-        .insert(inAppMessages)
-        .values({
-          userId: user.id,
-          taskId: task.taskId,
-          templateId: task.templateId,
-          content: task.renderedContent.content,
-        })
-        .onConflictDoNothing({ target: inAppMessages.taskId });
+      // A replayed task keeps its id, so it can't show up in the inbox twice; the no-op update
+      // still returns its row, so no row means no user.
+      const rows = await this.db.execute(sql`
+        INSERT INTO ${inAppMessages} (user_id, task_id, template_id, content)
+        SELECT ${users.id}, ${task.taskId}, ${task.templateId ?? null}, ${JSON.stringify(task.renderedContent.content)}::jsonb
+        FROM ${users}
+        WHERE ${users.projectId} = ${task.projectId} AND ${users.externalId} = ${task.recipientId}
+        ON CONFLICT (task_id) DO UPDATE SET task_id = EXCLUDED.task_id
+        RETURNING 1`);
+      if (rows.length === 0) return { success: false, error: "user not found", retryable: false };
     } catch (err: any) {
       const code: unknown = (err?.cause ?? err)?.code;
       if (typeof code === "string" && /^2[23]/.test(code)) {
