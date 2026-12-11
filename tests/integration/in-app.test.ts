@@ -199,7 +199,24 @@ describe("in-app inbox", () => {
         expect([query, res.status, res.body.error]).toEqual([query, 400, "validation_error"]);
       }
       expect((await api("POST", "/v1/users/u1/messages/read?raed=true")).status).toBe(400);
+      expect((await api("DELETE", "/v1/users/u1/messages?raed=true")).status).toBe(400);
       expect(await titles("?read=false")).toEqual(["invoice", "old"]);
+    });
+
+    it("deletes one message, the matching ones, or all", async () => {
+      const { api, idOf, titles } = await seeded();
+      const one = `/v1/users/u1/messages/${idOf("old")}`;
+      expect((await api("DELETE", one)).status).toBe(204);
+      expect((await api("DELETE", one)).body.error).toBe("message_not_found");
+      expect((await api("DELETE", "/v1/users/u1/messages/not-a-uuid")).status).toBe(404);
+      expect(await titles("")).toEqual(["invoice", "read"]);
+
+      const some = await api("DELETE", `/v1/users/u1/messages?ids=${idOf("read")}`);
+      expect(some.body).toEqual({ deleted: 1 });
+      expect(await titles("")).toEqual(["invoice"]);
+
+      expect((await api("DELETE", "/v1/users/u1/messages")).body).toEqual({ deleted: 1 });
+      expect((await inbox(api, "u1")).messages).toEqual([]);
     });
   });
 
@@ -221,6 +238,9 @@ describe("in-app inbox", () => {
       expect(one.status).toBe(404);
       const all = await api("POST", `/v1/users/${user}/messages/read`);
       expect(all.body).toEqual({ updated: 0 });
+      const gone = await api("DELETE", `/v1/users/${user}/messages/${messages[0].id}`);
+      expect(gone.status).toBe(404);
+      expect((await api("DELETE", `/v1/users/${user}/messages`)).body).toEqual({ deleted: 0 });
     }
     expect((await inbox(a.api, "u1")).unreadCount).toBe(1);
   });
@@ -246,6 +266,7 @@ describe("in-app inbox", () => {
     const readOnly = apiClient(app.baseUrl, key.body.apiKey);
     expect((await readOnly("GET", "/v1/users/u1/messages")).status).toBe(200);
     expect((await readOnly("POST", "/v1/users/u1/messages/read")).status).toBe(403);
+    expect((await readOnly("DELETE", "/v1/users/u1/messages")).status).toBe(403);
   });
 
   it("is reached by fallback when an earlier channel fails", async () => {
@@ -382,6 +403,8 @@ describe("in-app inbox", () => {
         200,
       );
       expect((await browser("POST", "/v1/inbox/u1/messages/read")).body).toEqual({ updated: 0 });
+      expect((await browser("DELETE", `/v1/inbox/u1/messages/${messages[0].id}`)).status).toBe(204);
+      expect((await browser("DELETE", "/v1/inbox/u1/messages")).body).toEqual({ deleted: 0 });
     });
 
     it("requires the user's hash once the project has a secret", async () => {

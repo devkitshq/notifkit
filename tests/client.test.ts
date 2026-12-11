@@ -558,6 +558,17 @@ describe("NotifkitClient", () => {
       });
     });
 
+    it("deleteMessage and deleteMessages DELETE from the inbox", async () => {
+      const fetchMock = stubFetch({ deleted: 0 });
+      await client().deleteMessage("usr_1", "m/1");
+      await client().deleteMessages("usr_1", { read: true });
+
+      const [one, many] = [callArgs(fetchMock, 0), callArgs(fetchMock, 1)];
+      expect(one.url).toBe("https://api.test/v1/users/usr_1/messages/m%2F1");
+      expect(many.url).toBe("https://api.test/v1/users/usr_1/messages?read=true");
+      expect([one.init.method, many.init.method]).toEqual(["DELETE", "DELETE"]);
+    });
+
     it("markAllMessagesRead sends its filter", async () => {
       const fetchMock = stubFetch({ updated: 0 });
       await client().markAllMessagesRead("usr_1", { templateId: "welcome" });

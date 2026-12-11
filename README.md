@@ -131,7 +131,7 @@ await notifkit.markMessageRead("usr_1", messages[0].id);
 
 Lists and bulk calls take the same filters, all of which must match: `read`, `templateId`, `since` and `until` (ISO times), `content` (JSON the message content must contain, such as `{"tags":["billing"]}`) and `ids` (up to 100, comma-separated over REST). An unknown or malformed filter is refused with 400.
 
-Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/read` to mark all (or the filtered ones) read, and `POST /v1/users/:id/messages/:messageId/read` or `/unread`. Messages are kept until `INBOX_RETENTION_DAYS` (unset keeps them forever).
+Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/read` to mark all (or the filtered ones) read, `POST /v1/users/:id/messages/:messageId/read` or `/unread`, and `DELETE /v1/users/:id/messages/:messageId`, or `DELETE /v1/users/:id/messages` to delete all (or the filtered ones). Messages are kept until `INBOX_RETENTION_DAYS` (unset keeps them forever).
 
 If you register your own `in-app` transport, it is used instead. When services run as separate processes, pass it to the enricher, engine, scheduler and delivery services alike: the first three use it to decide whether a user without an in-app contact goes to the built-in inbox.
 

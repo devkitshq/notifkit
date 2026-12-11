@@ -14,7 +14,7 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import { inAppMessages, users } from "@/db/schema.js";
-import { sendJson, sendValidationError } from "../http.js";
+import { sendJson, sendNoContent, sendValidationError } from "../http.js";
 import type { RouteContext } from "../router.js";
 import {
   type Deps,
@@ -181,5 +181,48 @@ export function createMessagesHandlers(deps: Deps) {
     sendJson(res, 200, { updated: rows.length });
   }
 
-  return { listUserMessages, markMessageRead, markMessageUnread, markAllMessagesRead };
+  async function deleteMessage(
+    _req: IncomingMessage,
+    res: ServerResponse,
+    ctx: RouteContext,
+  ): Promise<void> {
+    const { messageId } = ctx.params;
+    const user = await findUser(res, ctx);
+    if (!user) return;
+
+    const [row] = isUuid(messageId)
+      ? await deps.db
+          .delete(inAppMessages)
+          .where(and(eq(inAppMessages.id, messageId), eq(inAppMessages.userId, user)))
+          .returning({ id: inAppMessages.id })
+      : [];
+    if (!row) return sendJson(res, 404, { error: "message_not_found", id: messageId });
+    sendNoContent(res);
+  }
+
+  async function deleteMessages(
+    _req: IncomingMessage,
+    res: ServerResponse,
+    ctx: RouteContext,
+  ): Promise<void> {
+    const filter = parseFilter(res, ctx);
+    if (filter === null) return;
+    const user = await findUser(res, ctx);
+    if (!user) return;
+
+    const rows = await deps.db
+      .delete(inAppMessages)
+      .where(and(eq(inAppMessages.userId, user), filter))
+      .returning({ id: inAppMessages.id });
+    sendJson(res, 200, { deleted: rows.length });
+  }
+
+  return {
+    listUserMessages,
+    markMessageRead,
+    markMessageUnread,
+    markAllMessagesRead,
+    deleteMessage,
+    deleteMessages,
+  };
 }

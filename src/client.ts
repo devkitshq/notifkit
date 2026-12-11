@@ -511,6 +511,14 @@ export class NotifkitClient {
     return this.request(this.messagesPath(userId, "/read", filter), "POST");
   }
 
+  async deleteMessage(userId: string, messageId: string): Promise<void> {
+    return this.request(this.messagesPath(userId, `/${encodeURIComponent(messageId)}`), "DELETE");
+  }
+
+  async deleteMessages(userId: string, filter?: InAppMessageFilter): Promise<{ deleted: number }> {
+    return this.request(this.messagesPath(userId, "", filter), "DELETE");
+  }
+
   // Templates Querying
 
   /** List all templates for the project. */
