@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createHmac, randomUUID } from "node:crypto";
-import { useInfra, waitFor } from "./support/infra.js";
+import { useInfra, waitFor, settle } from "./support/infra.js";
 import { RecordingTransport, apiClient, startNotifkit, type Api } from "./support/pipeline.js";
 import { transportRegistry } from "@/transport/index.js";
 import { InAppTransport } from "@/transport/in-app.js";
@@ -280,19 +280,28 @@ describe("in-app inbox", () => {
     const { api } = await project();
     await addUser(api, { id: "channel", preferences: { channels: { "in-app": false } } });
     await addUser(api, { id: "topic", preferences: { topics: { news: false } } });
-    await addUser(api, {
-      id: "contact",
-      contacts: [
-        { channel: "in-app", target: "contact", preferences: { topics: { news: false } } },
-      ],
-    });
     await addUser(api, { id: "control" });
-    for (const user of ["channel", "topic", "contact", "control"]) await send(api, user, "Ada");
+    for (const user of ["channel", "topic", "control"]) await send(api, user, "Ada");
 
     await inboxOf(api, "control", 1);
-    for (const user of ["channel", "topic", "contact"]) {
+    for (const user of ["channel", "topic"]) {
       expect((await inbox(api, user)).messages).toEqual([]);
     }
+  });
+
+  it("puts one message in the inbox however many in-app contacts the user has", async () => {
+    const { api } = await project();
+    await addUser(api, {
+      id: "u1",
+      contacts: [
+        { channel: "in-app", target: "device-1" },
+        { channel: "in-app", target: "device-2" },
+      ],
+    });
+    await send(api, "u1", "Ada");
+    await inboxOf(api, "u1", 1);
+    await settle(1_000);
+    expect((await inbox(api, "u1")).messages).toHaveLength(1);
   });
 
   it("deletes messages with their user", async () => {

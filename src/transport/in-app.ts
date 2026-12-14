@@ -35,14 +35,15 @@ export class InAppTransport implements Transport {
 }
 
 /**
- * Every user has an inbox, so one with no in-app contact is reached by user id.
- * The id is fixed, not random, so a replay produces the same task id.
+ * Every user has exactly one inbox, always reachable by user id, so stored in-app contacts
+ * are ignored. The id is fixed, not random, so a replay produces the same task id.
  */
 export function withInbox<T extends { channel: string }>(contacts: T[], userId: string) {
-  if (contacts.some((c) => c.channel === "in-app") || transportRegistry.get("in-app")) {
-    return contacts;
-  }
-  return [...contacts, { id: `in-app:${userId}`, channel: "in-app", target: userId, active: true }];
+  if (transportRegistry.get("in-app")) return contacts;
+  return [
+    ...contacts.filter((c) => c.channel !== "in-app"),
+    { id: `in-app:${userId}`, channel: "in-app", target: userId, active: true },
+  ];
 }
 
 export function inboxUserHash(secret: string, userId: string): string {
