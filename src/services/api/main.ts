@@ -336,10 +336,7 @@ export async function startApiServer() {
       !isPublicAuth &&
       !isPublicInbox
     ) {
-      let token = extractAuthToken(req);
-      if (!token && searchParams().has("token")) {
-        token = searchParams().get("token") || undefined;
-      }
+      const token = extractAuthToken(req);
 
       if (!token) {
         sendJson(res, 401, { error: "unauthorized", message: "Invalid or missing API key" });
@@ -357,10 +354,7 @@ export async function startApiServer() {
       }
 
       if (isAdminToken) {
-        const headerProjectId =
-          (req.headers["x-project-id"] as string | undefined) ||
-          searchParams().get("projectId") ||
-          undefined;
+        const headerProjectId = (req.headers["x-project-id"] as string | undefined) || undefined;
         const isProjectAgnostic =
           pathname.startsWith("/v1/auth/") ||
           pathname.startsWith("/v1/system/") ||
@@ -368,7 +362,7 @@ export async function startApiServer() {
         if (!headerProjectId && !isProjectAgnostic) {
           sendJson(res, 400, {
             error: "bad_request",
-            message: "x-project-id header or projectId query param required when using admin token",
+            message: "x-project-id header required when using admin token",
           });
           return;
         }
