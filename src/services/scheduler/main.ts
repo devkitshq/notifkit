@@ -29,7 +29,7 @@ import {
   uniqueConsumerId,
 } from "@/workers/bootstrap.js";
 import { findBlockedAtRelease } from "./send-gate.js";
-import { maybePruneDeliveryLogs } from "./retention.js";
+import { maybePrune } from "./retention.js";
 
 loadEnv();
 const config = readBaseConfig();
@@ -376,8 +376,11 @@ export async function startSchedulerWorker() {
       if (!(await redis.native.exists(SCHEDULER_SENTINEL_KEY))) {
         await rebuildScheduledQueue(redis.native, db, logger);
       }
-      if (config.LOG_RETENTION_DAYS) {
-        void maybePruneDeliveryLogs(redis.native, db, logger, config.LOG_RETENTION_DAYS);
+      if (config.LOG_RETENTION_DAYS || config.INBOX_RETENTION_DAYS) {
+        void maybePrune(redis.native, db, logger, {
+          logs: config.LOG_RETENTION_DAYS,
+          inbox: config.INBOX_RETENTION_DAYS,
+        });
       }
       const hasMore = await executeSchedulerPoll(redis.native, outboundProducers, logger, db);
       if (isPolling) {

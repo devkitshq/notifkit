@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { maybePruneDeliveryLogs, pruneDeliveryLogs } from "@/services/scheduler/retention.js";
+import { maybePrune, pruneDeliveryLogs, pruneInbox } from "@/services/scheduler/retention.js";
 import { createMockDb } from "./helpers/mock-db.js";
 
 const rows = (n: number) => Array.from({ length: n }, () => ({}));
@@ -17,17 +17,34 @@ describe("pruneDeliveryLogs", () => {
   });
 });
 
-describe("maybePruneDeliveryLogs", () => {
+describe("pruneInbox", () => {
+  it("deletes old in-app messages in batches", async () => {
+    const mock = createMockDb();
+    mock.queueSelect(rows(5000));
+    mock.queueSelect(rows(7));
+
+    expect(await pruneInbox(mock.db, 90)).toBe(5007);
+    expect(mock.db.execute).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("maybePrune", () => {
   it("prunes at most once per hour across processes", async () => {
     const mock = createMockDb();
     const set = vi.fn().mockResolvedValueOnce("OK").mockResolvedValue(null);
     const redis = { set } as any;
 
-    await maybePruneDeliveryLogs(redis, mock.db, logger, 30);
-    await maybePruneDeliveryLogs(redis, mock.db, logger, 30);
+    await maybePrune(redis, mock.db, logger, { logs: 30 });
+    await maybePrune(redis, mock.db, logger, { logs: 30 });
 
     expect(set).toHaveBeenCalledWith(expect.any(String), "1", "EX", 3600, "NX");
     expect(mock.db.execute).toHaveBeenCalledTimes(2); // one empty batch per table, first call only
+  });
+
+  it("prunes only what has a retention set", async () => {
+    const mock = createMockDb();
+    await maybePrune({ set: async () => "OK" } as any, mock.db, logger, { inbox: 90 });
+    expect(mock.db.execute).toHaveBeenCalledTimes(1);
   });
 
   it("logs a failed prune instead of throwing into the poll loop", async () => {
@@ -35,7 +52,7 @@ describe("maybePruneDeliveryLogs", () => {
     mock.db.execute.mockRejectedValueOnce(new Error("db down"));
 
     await expect(
-      maybePruneDeliveryLogs({ set: async () => "OK" } as any, mock.db, logger, 30),
+      maybePrune({ set: async () => "OK" } as any, mock.db, logger, { logs: 30 }),
     ).resolves.toBeUndefined();
     expect(logger.error).toHaveBeenCalled();
   });

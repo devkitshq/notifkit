@@ -3,6 +3,7 @@ import { suppressions } from "@/db/schema.js";
 import type { Db } from "@/db/index.js";
 import { ContactRepository, TemplateRepository, UserRepository } from "@/repositories/index.js";
 import { normaliseTarget } from "@/shared/index.js";
+import { withInbox } from "@/transport/in-app.js";
 
 export type BlockReason =
   "suppressed" | "recipient_not_found" | "user_opted_out" | "channel_disabled" | "contact_inactive";
@@ -94,9 +95,10 @@ function decide(
   if (user.preferences.channels?.[t.channel] === false) return "channel_disabled";
 
   if (t.destination) {
-    const contact = (contactsByUser.get(t.recipientId) ?? []).find(
-      (c) => c.channel === t.channel && c.target === t.destination,
-    );
+    const stored = contactsByUser.get(t.recipientId) ?? [];
+    const contacts: typeof stored =
+      t.channel === "in-app" ? withInbox(stored, t.recipientId) : stored;
+    const contact = contacts.find((c) => c.channel === t.channel && c.target === t.destination);
     if (!contact) return "contact_inactive";
     if (topics.some((topic) => contact.preferences?.topics?.[topic] === false)) {
       return "user_opted_out";

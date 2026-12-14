@@ -534,6 +534,63 @@ describe("NotifkitClient", () => {
       expect(callArgs(fetchMock).url).toBe("https://api.test/v1/users/usr_1/preferences");
     });
 
+    it("getUserMessages GETs the inbox with its filters", async () => {
+      const fetchMock = stubFetch({ messages: [], nextCursor: null, unreadCount: 0 });
+      await client().getUserMessages("a/b", {
+        limit: 5,
+        cursor: "c",
+        read: false,
+        since: new Date("2026-01-01T00:00:00Z"),
+        content: { tags: ["x"] },
+        ids: ["m1", "m2"],
+        templateId: undefined,
+      });
+
+      const url = new URL(callArgs(fetchMock).url);
+      expect(url.pathname).toBe("/v1/users/a%2Fb/messages");
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        limit: "5",
+        cursor: "c",
+        read: "false",
+        since: "2026-01-01T00:00:00.000Z",
+        content: '{"tags":["x"]}',
+        ids: "m1,m2",
+      });
+    });
+
+    it("deleteMessage and deleteMessages DELETE from the inbox", async () => {
+      const fetchMock = stubFetch({ deleted: 0 });
+      await client().deleteMessage("usr_1", "m/1");
+      await client().deleteMessages("usr_1", { read: true });
+
+      const [one, many] = [callArgs(fetchMock, 0), callArgs(fetchMock, 1)];
+      expect(one.url).toBe("https://api.test/v1/users/usr_1/messages/m%2F1");
+      expect(many.url).toBe("https://api.test/v1/users/usr_1/messages?read=true");
+      expect([one.init.method, many.init.method]).toEqual(["DELETE", "DELETE"]);
+    });
+
+    it("markAllMessagesRead sends its filter", async () => {
+      const fetchMock = stubFetch({ updated: 0 });
+      await client().markAllMessagesRead("usr_1", { templateId: "welcome" });
+
+      expect(callArgs(fetchMock).url).toBe(
+        "https://api.test/v1/users/usr_1/messages/read?templateId=welcome",
+      );
+    });
+
+    it("markMessageRead, markMessageUnread and markAllMessagesRead POST to the inbox", async () => {
+      const fetchMock = stubFetch({});
+      await client().markMessageRead("usr_1", "msg_1");
+      await client().markMessageUnread("usr_1", "msg_1");
+      await client().markAllMessagesRead("usr_1");
+
+      const [one, unread, all] = [0, 1, 2].map((i) => callArgs(fetchMock, i));
+      expect(one!.url).toBe("https://api.test/v1/users/usr_1/messages/msg_1/read");
+      expect(unread!.url).toBe("https://api.test/v1/users/usr_1/messages/msg_1/unread");
+      expect(all!.url).toBe("https://api.test/v1/users/usr_1/messages/read");
+      expect([one, unread, all].map((c) => c!.init.method)).toEqual(["POST", "POST", "POST"]);
+    });
+
     it("updateUserPreferences PATCHes /v1/users/:id/preferences", async () => {
       const fetchMock = stubFetch({ id: "usr_1", preferences: { channels: { email: false } } });
       await client().updateUserPreferences("usr_1", { channels: { email: false } });

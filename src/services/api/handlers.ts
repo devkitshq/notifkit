@@ -9,6 +9,7 @@ import { createUnsubscribeHandlers } from "./handlers/unsubscribe.js";
 import { createCampaignsHandlers } from "./handlers/campaigns.js";
 import { createSuppressionsHandlers } from "./handlers/suppressions.js";
 import { createAuthHandlers } from "./handlers/auth.js";
+import { createMessagesHandlers } from "./handlers/messages.js";
 import type { Deps } from "./handlers/shared.js";
 
 export type { Deps };
@@ -26,5 +27,6 @@ export function createHandlers(deps: Deps) {
     ...createCampaignsHandlers(deps),
     ...createSuppressionsHandlers(deps),
     ...createAuthHandlers(deps),
+    ...createMessagesHandlers(deps),
   };
 }

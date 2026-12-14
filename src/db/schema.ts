@@ -29,6 +29,7 @@ export const projects = pgTable("projects", {
   rateLimitRpm: integer("rate_limit_rpm"),
   throttleLimit: integer("throttle_limit"),
   throttleWindowHours: integer("throttle_window_hours"),
+  inboxSecret: text("inbox_secret"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -359,6 +360,29 @@ export const deliveryOutbox = pgTable(
     // (a user's details) read the whole table.
     destinationIdx: index("delivery_outbox_destination_idx").on(table.destination),
     createdIdx: index("delivery_outbox_created_idx").on(table.createdAt),
+  }),
+);
+
+/** Messages delivered by the built-in in-app channel: each user's inbox. */
+export const inAppMessages = pgTable(
+  "in_app_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    taskId: varchar("task_id").notNull().unique(),
+    templateId: varchar("template_id"),
+    content: jsonb("content").notNull(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    userTimeIdx: index("in_app_messages_user_time_idx").on(table.userId, table.createdAt, table.id),
+    userUnreadIdx: index("in_app_messages_user_unread_idx")
+      .on(table.userId, table.createdAt, table.id)
+      .where(sql`${table.readAt} IS NULL`),
+    createdIdx: index("in_app_messages_created_idx").on(table.createdAt),
   }),
 );
 

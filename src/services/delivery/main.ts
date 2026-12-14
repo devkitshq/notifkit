@@ -26,6 +26,7 @@ import { sql as drizzleSql } from "drizzle-orm";
 import { ContactRepository, IdempotencyGuard, TemplateRepository } from "@/index.js";
 import { renderWithTemplate, TemplateCache } from "@/templates/index.js";
 import { transportRegistry, type Transport } from "@/index.js";
+import { InAppTransport } from "@/transport/in-app.js";
 import { globalEmitter, getPriorityBucket, type WorkerOptions } from "@/shared/index.js";
 import { startHealthReporter, NonRetryableError } from "@/workers/index.js";
 import {
@@ -120,6 +121,7 @@ export class DeliveryWorker extends BaseWorker {
   private breakers = new Map<string, CircuitBreaker>();
   private readonly providerThrottle: ProviderThrottle;
   private readonly templateCache?: TemplateCache;
+  private readonly inbox: InAppTransport;
 
   constructor(options: DeliveryWorkerOptions) {
     super(options);
@@ -134,6 +136,7 @@ export class DeliveryWorker extends BaseWorker {
     this.providerThrottle =
       options.providerThrottle ?? new ProviderThrottle(options.redis, this.logger);
     this.templateCache = options.templateCache;
+    this.inbox = new InAppTransport(options.db);
 
     // Acks wait on these flushes, so they cap throughput.
     const batchSize = Math.max(10, Math.min(options.concurrency ?? 50, 500));
@@ -424,11 +427,11 @@ export class DeliveryWorker extends BaseWorker {
       return true;
     };
 
+    let registered: Transport[] = this.transportRegistry.getAll(task.channel);
+    if (task.channel === "in-app" && registered.length === 0) registered = [this.inbox];
     // Only the providers that can read this address: one that can't would call
     // it dead (FCM with a Web Push subscription) and deactivate the contact.
-    const transports = this.transportRegistry
-      .getAll(task.channel)
-      .filter((t: Transport) => t.accepts?.(task.destination ?? "") ?? true);
+    const transports: any[] = registered.filter((t) => t.accepts?.(task.destination ?? "") ?? true);
 
     if (transports.length === 0) {
       this.logger.warn(

@@ -279,6 +279,7 @@ export const UpdateProjectSchema = z.object({
   rateLimitRpm: z.number().nullable().optional(),
   throttleLimit: z.number().nullable().optional(),
   throttleWindowHours: z.number().nullable().optional(),
+  inboxSecret: z.string().min(32).nullable().optional(),
 });
 export type UpdateProjectInput = z.infer<typeof UpdateProjectSchema>;
 
@@ -313,6 +314,26 @@ export interface UserDetailResponse extends UserResponse {
   contacts: UserContactResponse[];
   /** The 50 most recent delivery-log rows for this user's addresses. */
   logs: NotificationLogRecord[];
+}
+
+/** One message in a user's in-app inbox, as the API returns it. */
+export interface InAppMessageRecord {
+  id: string;
+  taskId: string;
+  templateId: string | null;
+  /** The rendered template content. */
+  content: Record<string, unknown>;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface InAppMessageFilter {
+  read?: boolean;
+  templateId?: string;
+  since?: Date | string;
+  until?: Date | string;
+  content?: Record<string, unknown>;
+  ids?: string[];
 }
 
 export interface WorkflowDefinitionRecord {

@@ -79,6 +79,7 @@ export const baseConfigSchema = z.object({
   LOG_FLUSH_INTERVAL_MS: z.coerce.number().int().min(50).default(500),
   /** Days of delivery logs to keep; the scheduler deletes older rows hourly. Unset keeps them forever. */
   LOG_RETENTION_DAYS: z.coerce.number().int().min(1).optional(),
+  INBOX_RETENTION_DAYS: z.coerce.number().int().min(1).optional(),
   LOG_BUFFER_MAX_SIZE: z.coerce.number().int().min(100).default(5000),
   SEGMENT_MAX_USERS: z.coerce.number().int().min(1).default(100_000),
   /**

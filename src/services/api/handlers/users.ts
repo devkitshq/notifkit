@@ -8,7 +8,7 @@ import {
 } from "@/contracts/index.js";
 import { readJsonBody, sendJson, sendNoContent, sendValidationError } from "../http.js";
 import type { RouteContext } from "../router.js";
-import { eq, desc, and, inArray } from "drizzle-orm";
+import { eq, desc, and, inArray, or } from "drizzle-orm";
 import { messageLogs, deliveryOutbox } from "@/db/schema.js";
 import {
   type Deps,
@@ -239,20 +239,24 @@ export function createUsersHandlers(deps: Deps) {
 
     const contacts = await deps.contactRepo.findByUserId(ctx.projectId!, userId);
     const contactTargets = contacts.map((c) => c.target);
-    let logs: any[] = [];
-    if (contactTargets.length > 0) {
-      // A subquery, not a list of ids: Postgres caps bind parameters at 65,535.
-      const sentTo = deps.db
-        .select({ taskId: deliveryOutbox.taskId })
-        .from(deliveryOutbox)
-        .where(inArray(deliveryOutbox.destination, contactTargets));
-      logs = await deps.db
-        .select()
-        .from(messageLogs)
-        .where(and(eq(messageLogs.projectId, ctx.projectId!), inArray(messageLogs.taskId, sentTo)))
-        .orderBy(desc(messageLogs.timestamp))
-        .limit(50);
-    }
+    // A subquery, not a list of ids: Postgres caps bind parameters at 65,535.
+    const sentTo = deps.db
+      .select({ taskId: deliveryOutbox.taskId })
+      .from(deliveryOutbox)
+      .where(
+        or(
+          contactTargets.length > 0
+            ? inArray(deliveryOutbox.destination, contactTargets)
+            : undefined,
+          and(eq(deliveryOutbox.channel, "in-app"), eq(deliveryOutbox.destination, userId)),
+        ),
+      );
+    const logs = await deps.db
+      .select()
+      .from(messageLogs)
+      .where(and(eq(messageLogs.projectId, ctx.projectId!), inArray(messageLogs.taskId, sentTo)))
+      .orderBy(desc(messageLogs.timestamp))
+      .limit(50);
 
     sendJson(res, 200, { ...user, contacts, logs });
   }

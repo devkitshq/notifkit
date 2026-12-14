@@ -104,6 +104,13 @@ describe("authentication", () => {
     expect((await asAdmin.getUser("u")).userId).toBe("u");
   });
 
+  it("takes credentials from headers only, never the query string", async () => {
+    const p = await project();
+    const anon = apiClient(app.baseUrl);
+    expect((await anon("GET", `/v1/segments?token=${p.apiKey}`)).status).toBe(401);
+    expect((await app.admin("GET", `/v1/users?projectId=${p.id}`)).status).toBe(400);
+  });
+
   it("keeps each project's data invisible to other projects", async () => {
     const a = await project();
     const b = await project();
