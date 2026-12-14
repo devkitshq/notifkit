@@ -13,6 +13,7 @@ import { ConsoleTransport } from "../../packages/provider-console/src/index.js";
 import { WebPushTransport } from "../../packages/provider-web-push/src/index.js";
 import { OneSignalTransport } from "../../packages/provider-onesignal/src/index.js";
 import { MailgunTransport } from "../../packages/provider-mailgun/src/index.js";
+import { PostmarkTransport } from "../../packages/provider-postmark/src/index.js";
 import type { NotificationDispatchedPayload } from "@/contracts/index.js";
 import { startFakeInternet, type FakeInternet } from "./support/fake-internet.js";
 import { useInfra, waitFor } from "./support/infra.js";
@@ -1277,6 +1278,134 @@ describe("MailgunTransport", () => {
   });
 });
 
+// ─── Postmark ───────────────────────────────────────────────────────────────
+
+describe("PostmarkTransport", () => {
+  const POSTMARK = "api.postmarkapp.com";
+  const pm = new PostmarkTransport({
+    serverToken: "00000000-0000-4000-8000-postmarktest",
+    from: "Acme <no-reply@example.com>",
+  });
+  const mail = (overrides: Parameters<typeof task>[0] = {}) =>
+    task({
+      channel: "email",
+      destination: "ada@example.com",
+      content: {
+        subject: "Commande expédiée 📦",
+        text: "Votre commande n°9481 est en route.\nMerci <3",
+        replyTo: "support@example.com",
+      },
+      ...overrides,
+    });
+  const sent = (id: string) => ({
+    json: {
+      To: "ada@example.com",
+      SubmittedAt: "2026-12-14T10:00:00Z",
+      MessageID: id,
+      ErrorCode: 0,
+      Message: "OK",
+    },
+  });
+  const refused = (code: number, message: string) => ({
+    status: 422,
+    json: { ErrorCode: code, Message: message },
+  });
+
+  it("sends the email as JSON with the server token, as Postmark receives it", async () => {
+    net.on(POSTMARK, () => sent("b7bc2f4a-e38e-4336-af7d-e6c392c2f817"));
+    const headers = {
+      "List-Unsubscribe": "<https://notifkit.example/v1/unsubscribe?token=abc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    };
+
+    const r = await pm.send(
+      mail({ deliveryOptions: { maxAttempts: 3, timeoutMs: 2_000, headers } }),
+    );
+
+    expect(r).toEqual({ success: true, providerMessageId: "b7bc2f4a-e38e-4336-af7d-e6c392c2f817" });
+    const req = net.requests[0]!;
+    expect(req.method).toBe("POST");
+    expect(req.path).toBe("/email");
+    expect(req.headers["x-postmark-server-token"]).toBe("00000000-0000-4000-8000-postmarktest");
+    expect(req.headers.accept).toBe("application/json");
+    expect(req.json()).toEqual({
+      From: "Acme <no-reply@example.com>",
+      To: "ada@example.com",
+      Subject: "Commande expédiée 📦",
+      TextBody: "Votre commande n°9481 est en route.\nMerci <3",
+      HtmlBody: "<p>Votre commande n°9481 est en route.<br>Merci &lt;3</p>",
+      ReplyTo: "support@example.com",
+      Headers: [
+        { Name: "List-Unsubscribe", Value: headers["List-Unsubscribe"] },
+        { Name: "List-Unsubscribe-Post", Value: headers["List-Unsubscribe-Post"] },
+      ],
+      MessageStream: "outbound",
+    });
+  });
+
+  it("flags an address Postmark can't parse, but not an inactive one or a pending account's limit", async () => {
+    net.on(POSTMARK, () => refused(300, "Invalid 'To' address: 'ada@example'."));
+    expect(await pm.send(mail({ destination: "ada@example" }))).toMatchObject({
+      success: false,
+      invalidToken: true,
+      retryable: false,
+    });
+
+    for (const [code, message] of [
+      [406, "You tried to send to recipient(s) that have been marked as inactive."],
+      [
+        412,
+        "While your account is pending approval, all recipient addresses must share the same domain as the 'From' address. The domain of the 'From' address is 'example.com', but you are attempting to send email to the following domain(s): 'example.org'.",
+      ],
+    ] as const) {
+      net.on(POSTMARK, () => refused(code, message));
+      const r = await pm.send(mail());
+      expect(r).toMatchObject({ success: false, retryable: false });
+      expect(r.invalidToken).toBeUndefined();
+    }
+  });
+
+  it("never sends to a destination that is not one address", async () => {
+    net.on(POSTMARK, () => sent("x"));
+    for (const bad of [
+      "ada@example.com, eve@example.com",
+      "Ada <ada@example.com>",
+      "ada@example.com\r\nBcc: eve@example.com",
+    ]) {
+      expect(await pm.send(mail({ destination: bad }))).toMatchObject({
+        success: false,
+        invalidToken: true,
+      });
+    }
+    expect(net.requests).toEqual([]);
+  });
+
+  it("does not follow a redirect, retries an outage, and gives up on a hung API within the task's timeout", async () => {
+    net.on(POSTMARK, (req) =>
+      req.method === "POST"
+        ? { status: 301, headers: { location: "https://api.postmarkapp.com/email/batch" } }
+        : sent("x"),
+    );
+    expect(await pm.send(mail())).toMatchObject({ success: false, retryable: false });
+    expect(net.requests.map((r) => r.method)).toEqual(["POST"]);
+
+    net.on(POSTMARK, () => ({
+      status: 500,
+      json: { ErrorCode: 101, Message: "An unexpected error occurred." },
+    }));
+    expect(await pm.send(mail())).toEqual({
+      success: false,
+      error: "Postmark error 500: An unexpected error occurred. (ErrorCode 101)",
+    });
+
+    net.on(POSTMARK, () => ({ delayMs: 3_000, ...sent("late") }));
+    const started = Date.now();
+    const hung = await pm.send(mail({ deliveryOptions: { maxAttempts: 3, timeoutMs: 300 } }));
+    expect(hung.success).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+});
+
 // ─── Which failures are worth retrying ─────────────────────────────────────
 //
 // `retryable: false` tells delivery that sending again cannot help: it fails
@@ -1592,6 +1721,46 @@ describe("which failures are worth retrying", () => {
       expect(notPermanent(await mg.send(mail()))).toBe(true);
       net.on(MAILGUN, () => "hang-up");
       expect(notPermanent(await mg.send(mail()))).toBe(true);
+    });
+  });
+  describe("Postmark", () => {
+    const POSTMARK = "api.postmarkapp.com";
+    const pm = new PostmarkTransport({
+      serverToken: "00000000-0000-4000-8000-postmarktest",
+      from: "no-reply@example.com",
+    });
+    const mail = () => task({ channel: "email", destination: "ada@example.com" });
+    const rejection =
+      (status: number, code: number, message: string): Reply =>
+      () => ({ status, json: { ErrorCode: code, Message: message } });
+
+    it("gives up on a request Postmark refused, without flagging the address", async () => {
+      for (const reply of [
+        rejection(401, 10, "Request does not contain a valid Server token."),
+        rejection(
+          422,
+          400,
+          "The 'From' address you supplied is not a Sender Signature on your account.",
+        ),
+        rejection(422, 406, "You tried to send to recipient(s) that have been marked as inactive."),
+        rejection(422, 300, "Provide either email TextBody or HtmlBody or both."),
+      ]) {
+        net.on(POSTMARK, reply);
+        const refused = await pm.send(mail());
+        expect(refused).toMatchObject(permanent);
+        expect(refused.invalidToken).toBeUndefined();
+      }
+    });
+
+    it("tries again after a rate limit, a server error or a dropped connection", async () => {
+      net.on(POSTMARK, rejection(429, 429, "Rate limit exceeded"));
+      const limited = await pm.send(mail());
+      expect(notPermanent(limited)).toBe(true);
+      expect(limited.throttled).toBe(true);
+      net.on(POSTMARK, rejection(503, 100, "Maintenance"));
+      expect(notPermanent(await pm.send(mail()))).toBe(true);
+      net.on(POSTMARK, () => "hang-up");
+      expect(notPermanent(await pm.send(mail()))).toBe(true);
     });
   });
 });
