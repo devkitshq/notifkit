@@ -13,7 +13,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { z } from "zod";
-import { inAppMessages, users } from "@/db/schema.js";
+import { inAppMessages, messageLogs, users } from "@/db/schema.js";
 import { sendJson, sendNoContent, sendValidationError } from "../http.js";
 import type { RouteContext } from "../router.js";
 import {
@@ -142,6 +142,24 @@ export function createMessagesHandlers(deps: Deps) {
     });
   }
 
+  async function logOpened(projectId: string, taskIds: string[]): Promise<void> {
+    if (taskIds.length === 0) return;
+    const l = messageLogs;
+    await deps.db.execute(sql`
+      INSERT INTO ${l} (project_id, task_id, provider_message_id, channel, attempt, kind, status,
+                        template_id, workflow_instance_id, campaign_id)
+      SELECT ${projectId}::uuid, m.task_id, m.task_id, 'in-app', 0, 'opened', 'opened',
+             m.template_id, sent.workflow_instance_id, sent.campaign_id
+      FROM ${inAppMessages} m
+      LEFT JOIN LATERAL (
+        SELECT ${l.workflowInstanceId}, ${l.campaignId} FROM ${l}
+        WHERE ${l.projectId} = ${projectId}::uuid AND ${l.taskId} = m.task_id AND ${l.channel} = 'in-app'
+        LIMIT 1
+      ) sent ON true
+      WHERE m.task_id IN ${taskIds}
+      ON CONFLICT DO NOTHING`);
+  }
+
   function markMessage(readAt: SQL | null) {
     return async (_req: IncomingMessage, res: ServerResponse, ctx: RouteContext): Promise<void> => {
       const { messageId } = ctx.params;
@@ -153,10 +171,15 @@ export function createMessagesHandlers(deps: Deps) {
             .update(inAppMessages)
             .set({ readAt })
             .where(and(eq(inAppMessages.id, messageId), eq(inAppMessages.userId, user)))
-            .returning({ id: inAppMessages.id, readAt: inAppMessages.readAt })
+            .returning({
+              id: inAppMessages.id,
+              readAt: inAppMessages.readAt,
+              taskId: inAppMessages.taskId,
+            })
         : [];
       if (!row) return sendJson(res, 404, { error: "message_not_found", id: messageId });
-      sendJson(res, 200, row);
+      if (row.readAt) await logOpened(ctx.projectId!, [row.taskId]);
+      sendJson(res, 200, { id: row.id, readAt: row.readAt });
     };
   }
 
@@ -177,7 +200,11 @@ export function createMessagesHandlers(deps: Deps) {
       .update(inAppMessages)
       .set({ readAt: sql`now()` })
       .where(and(eq(inAppMessages.userId, user), isNull(inAppMessages.readAt), filter))
-      .returning({ id: inAppMessages.id });
+      .returning({ taskId: inAppMessages.taskId });
+    await logOpened(
+      ctx.projectId!,
+      rows.map((r) => r.taskId),
+    );
     sendJson(res, 200, { updated: rows.length });
   }
 

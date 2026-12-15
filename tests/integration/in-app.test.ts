@@ -395,6 +395,48 @@ describe("in-app inbox", () => {
     });
   });
 
+  it("logs a message's first read as one opened event for its campaign", async () => {
+    const { id, api } = await project();
+    await addUser(api, { id: "u1" });
+    await send(api, "u1", "Ada", { campaign: "spring" });
+    await send(api, "u1", "Bob", { campaign: "spring" });
+    const { messages } = await inboxOf(api, "u1", 2);
+    const opened = () =>
+      infra.sql`SELECT task_id, channel, attempt, status, template_id, campaign_id FROM message_logs WHERE project_id = ${id} AND kind = 'opened' ORDER BY task_id`;
+    await waitFor("delivered logs", async () => {
+      const [row] =
+        await infra.sql`SELECT count(*)::int AS n FROM message_logs WHERE project_id = ${id} AND status = 'delivered'`;
+      return row?.n === 2;
+    });
+
+    const one = `/v1/users/u1/messages/${messages[0].id}`;
+    await api("POST", `${one}/read`);
+    await api("POST", `${one}/read`);
+    await api("POST", `${one}/unread`);
+    await api("POST", `${one}/read`);
+    expect(await opened()).toEqual([
+      {
+        task_id: messages[0].taskId,
+        channel: "in-app",
+        attempt: 0,
+        status: "opened",
+        template_id: "welcome",
+        campaign_id: "spring",
+      },
+    ]);
+
+    await api("POST", "/v1/users/u1/messages/read");
+    expect((await opened()).map((r: any) => r.task_id).sort()).toEqual(
+      messages.map((m: any) => m.taskId).sort(),
+    );
+    const stats = await api("GET", "/v1/campaigns/spring/stats");
+    expect(stats.body).toMatchObject({
+      totals: { delivered: 2, opened: 2, openRate: 100 },
+      engagementTracked: true,
+      warnings: [],
+    });
+  });
+
   describe("from the browser", () => {
     const hash = (secret: string, user: string) =>
       createHmac("sha256", secret).update(user).digest("hex");

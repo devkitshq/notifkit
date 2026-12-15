@@ -142,7 +142,7 @@ export function createCampaignsHandlers(deps: Deps) {
 
     // No engagement data means untracked, not 0%: SMS, or email without a webhook.
     const channels = [...byChannel.keys()];
-    const engagementCapable = channels.some((c) => c === "email");
+    const engagementCapable = channels.some((c) => c === "email" || c === "in-app");
     const sawEngagement = ENGAGEMENT.some((k) => total[k] > 0);
 
     const warnings: string[] = [];

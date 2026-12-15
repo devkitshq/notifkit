@@ -135,6 +135,8 @@ Lists and bulk calls take the same filters, all of which must match: `read`, `te
 
 Call these from your backend; API keys must not reach the browser. Over REST: `GET /v1/users/:id/messages`, `POST /v1/users/:id/messages/read` to mark all (or the filtered ones) read, `POST /v1/users/:id/messages/:messageId/read` or `/unread`, and `DELETE /v1/users/:id/messages/:messageId`, or `DELETE /v1/users/:id/messages` to delete all (or the filtered ones). Messages are kept until `INBOX_RETENTION_DAYS` (unset keeps them forever).
 
+The first time a message is marked read, notifkit logs an `opened` event for it, so in-app reads show in the delivery logs and count toward campaign open rates. Marking it unread and read again logs nothing more.
+
 If you register your own `in-app` transport, it is used instead. When services run as separate processes, pass it to the enricher, engine, scheduler and delivery services alike: the first three use it to decide whether a user without an in-app contact goes to the built-in inbox.
 
 ### From the browser
