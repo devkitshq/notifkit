@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>notifkit inbox</title>
+    <style>
+      :root {
+        --bg: #f6f5f2;
+        --panel: #ffffff;
+        --ink: #1c1b19;
+        --muted: #6f6b64;
+        --line: #e4e1da;
+        --accent: #1f5f4a;
+        --unread: #eef5f1;
+        --danger: #a3341f;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #151514;
+          --panel: #1e1e1c;
+          --ink: #ecebe7;
+          --muted: #9a968e;
+          --line: #2f2e2b;
+          --accent: #6cc2a2;
+          --unread: #1f2a25;
+          --danger: #e0806c;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+      }
+      header h1 { font-size: 16px; margin: 0; flex: 1; }
+      main {
+        display: grid;
+        grid-template-columns: 260px 1fr;
+        gap: 20px;
+        max-width: 960px;
+        margin: 24px auto;
+        padding: 0 16px;
+      }
+      @media (max-width: 720px) { main { grid-template-columns: 1fr; } }
+      section {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      h2 {
+        font-size: 13px;
+        color: var(--muted);
+        font-weight: 600;
+        margin: 0;
+        padding: 14px 16px 8px;
+      }
+      .pad { padding: 0 16px 16px; display: grid; gap: 8px; }
+      button, select {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 6px 10px;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--muted); }
+      button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+      button.link { border: 0; padding: 2px 4px; color: var(--muted); font-size: 13px; }
+      button.link:hover { color: var(--ink); }
+      button.danger:hover { color: var(--danger); }
+      .bell { position: relative; font-size: 13px; }
+      .badge {
+        display: inline-block;
+        min-width: 20px;
+        padding: 0 6px;
+        margin-left: 6px;
+        border-radius: 10px;
+        background: var(--accent);
+        color: var(--panel);
+        font-size: 12px;
+        text-align: center;
+      }
+      .badge[data-zero] { background: var(--line); color: var(--muted); }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .toolbar .spacer { flex: 1; }
+      .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+      ul { list-style: none; margin: 0; padding: 0; }
+      li {
+        display: grid;
+        grid-template-columns: 10px 1fr auto;
+        gap: 12px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      li:last-child { border-bottom: 0; }
+      li.unread { background: var(--unread); }
+      .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; }
+      li.unread .dot { background: var(--accent); }
+      .title { font-weight: 600; cursor: pointer; }
+      li:not(.unread) .title { font-weight: 500; }
+      .body { color: var(--muted); }
+      .meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+      .actions { display: flex; gap: 2px; align-items: start; }
+      .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+      .error { color: var(--danger); padding: 12px 16px; }
+      code { font-size: 12px; word-break: break-all; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>notifkit inbox demo</h1>
+      <label>User <select id="user"></select></label>
+      <span class="bell">Unread<span class="badge" id="count">0</span></span>
+    </header>
+
+    <main>
+      <div style="display: grid; gap: 20px; align-content: start">
+        <section>
+          <h2>Send from your backend</h2>
+          <div class="pad" id="senders"></div>
+        </section>
+        <section>
+          <h2>Browser credentials</h2>
+          <div class="pad">
+            <div>project <code id="project"></code></div>
+            <div>user hash <code id="hash"></code></div>
+          </div>
+        </section>
+      </div>
+
+      <section>
+        <div class="toolbar">
+          <div class="tabs">
+            <button data-read="" aria-pressed="true">All</button>
+            <button data-read="false" aria-pressed="false">Unread</button>
+            <button data-read="true" aria-pressed="false">Read</button>
+          </div>
+          <select id="template"><option value="">All templates</option></select>
+          <span class="spacer"></span>
+          <button class="link" id="read-all">Mark all read</button>
+          <button class="link danger" id="delete-all">Delete shown</button>
+        </div>
+        <div id="error" class="error" hidden></div>
+        <ul id="list"></ul>
+        <div class="empty" id="empty" hidden>No messages.</div>
+      </section>
+    </main>
+
+    <script type="module">
+      const $ = (id) => document.getElementById(id);
+      const filter = { read: "", templateId: "" };
+      let session;
+
+      async function loadSession(user) {
+        session = await (await fetch(`/session?user=${encodeURIComponent(user)}`)).json();
+        $("user").innerHTML = session.users.map((u) => `<option ${u === user ? "selected" : ""}>${u}</option>`).join("");
+        $("project").textContent = session.projectId;
+        $("hash").textContent = session.userHash;
+        if ($("template").options.length === 1) {
+          for (const t of session.templates) $("template").add(new Option(t, t));
+          $("senders").replaceChildren(
+            ...session.templates.map((t) => {
+              const b = document.createElement("button");
+              b.className = "primary";
+              b.textContent = `Send ${t}`;
+              b.onclick = async () => {
+                await fetch("/notify", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ user: session.userId, template: t }),
+                });
+                setTimeout(refresh, 400);
+              };
+              return b;
+            }),
+          );
+        }
+        await refresh();
+      }
+
+      async function inbox(path = "", method = "GET", query = {}) {
+        const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== "")).toString();
+        const res = await fetch(
+          `${session.notifkitUrl}/v1/inbox/${encodeURIComponent(session.userId)}/messages${path}${qs ? `?${qs}` : ""}`,
+          { method, headers: { "x-project-id": session.projectId, "x-user-hash": session.userHash } },
+        );
+        if (!res.ok) throw new Error(`${method} ${path || "/"} → ${res.status}`);
+        return res.status === 204 ? null : res.json();
+      }
+
+      function ago(iso) {
+        const s = Math.round((Date.now() - new Date(iso)) / 1000);
+        if (s < 60) return `${s}s ago`;
+        if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+        if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+        return new Date(iso).toLocaleDateString();
+      }
+
+      function row(m) {
+        const li = document.createElement("li");
+        li.className = m.readAt ? "" : "unread";
+        li.innerHTML = `<span class="dot"></span><div><div class="title"></div><div class="body"></div><div class="meta"></div></div><div class="actions"></div>`;
+        li.querySelector(".title").textContent = m.content.title ?? "(no title)";
+        li.querySelector(".body").textContent = m.content.body ?? "";
+        li.querySelector(".meta").textContent = [ago(m.createdAt), m.templateId, ...(m.content.tags ?? [])]
+          .filter(Boolean)
+          .join(" · ");
+        li.querySelector(".title").onclick = () => act(`/${m.id}/read`, "POST");
+
+        const toggle = document.createElement("button");
+        toggle.className = "link";
+        toggle.textContent = m.readAt ? "Mark unread" : "Mark read";
+        toggle.onclick = () => act(`/${m.id}/${m.readAt ? "unread" : "read"}`, "POST");
+
+        const del = document.createElement("button");
+        del.className = "link danger";
+        del.textContent = "Delete";
+        del.onclick = () => act(`/${m.id}`, "DELETE");
+
+        li.querySelector(".actions").append(toggle, del);
+        return li;
+      }
+
+      async function act(path, method, query) {
+        try {
+          await inbox(path, method, query);
+          await refresh();
+        } catch (err) {
+          showError(err);
+        }
+      }
+
+      function showError(err) {
+        $("error").hidden = !err;
+        $("error").textContent = err?.message ?? "";
+      }
+
+      async function refresh() {
+        try {
+          const { messages, unreadCount } = await inbox("", "GET", { ...filter, limit: 50 });
+          $("list").replaceChildren(...messages.map(row));
+          $("empty").hidden = messages.length > 0;
+          $("count").textContent = unreadCount;
+          $("count").toggleAttribute("data-zero", unreadCount === 0);
+          document.title = unreadCount ? `(${unreadCount}) notifkit inbox` : "notifkit inbox";
+          showError(null);
+        } catch (err) {
+          showError(err);
+        }
+      }
+
+      document.querySelectorAll(".tabs button").forEach((b) => {
+        b.onclick = () => {
+          filter.read = b.dataset.read;
+          document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+          refresh();
+        };
+      });
+      $("template").onchange = (e) => {
+        filter.templateId = e.target.value;
+        refresh();
+      };
+      $("user").onchange = (e) => loadSession(e.target.value);
+      $("read-all").onclick = () => act("/read", "POST", filter);
+      $("delete-all").onclick = () => {
+        if (confirm("Delete every message shown under the current filter?")) act("", "DELETE", filter);
+      };
+
+      await loadSession("usr_alex");
+      setInterval(refresh, 3000);
+    </script>
+  </body>
+</html>

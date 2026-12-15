@@ -1,0 +1,10 @@
+{
+  "name": "notifkit-in-app-inbox-example",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "In-app inbox: notifkit server plus a browser inbox page",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
