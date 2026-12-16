@@ -6174,3 +6174,632 @@ describe("MailgunTransport (Webhooks)", () => {
     expect(await transport.parseWebhook(JSON.parse(body), body, {})).toHaveLength(1);
   });
 });
+
+// ─── Postmark ────────────────────────────────────────────────────────────────
+
+import { PostmarkTransport } from "../packages/provider-postmark/src/index.js";
+
+// Made-up token, credentials, ids and addresses: nothing here belongs to a
+// real account.
+const POSTMARK_TOKEN = "00000000-0000-4000-8000-postmarktest";
+const POSTMARK_ID = "b7bc2f4a-e38e-4336-af7d-e6c392c2f817";
+const POSTMARK_AUTH = {
+  authorization: `Basic ${Buffer.from("notifkit-hook:hook-secret-123").toString("base64")}`,
+};
+
+function postmark(options: Record<string, unknown> = {}) {
+  return new PostmarkTransport({
+    serverToken: POSTMARK_TOKEN,
+    from: "Acme <no-reply@example.com>",
+    webhookUsername: "notifkit-hook",
+    webhookPassword: "hook-secret-123",
+    ...options,
+  });
+}
+
+/** Stubs `fetch` with one Postmark response. */
+function stubPostmark(status: number, body: unknown = {}) {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  const fn = vi.fn().mockImplementation(async () => new Response(text || null, { status }));
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+
+/** The URL, RequestInit, headers and JSON body of the Nth request. */
+function postmarkCall(fn: ReturnType<typeof stubPostmark>, n = 0) {
+  const [url, init] = fn.mock.calls[n]! as [string, RequestInit];
+  return {
+    url,
+    init,
+    headers: init.headers as Record<string, string>,
+    body: JSON.parse(init.body as string),
+  };
+}
+
+function postmarkTask(overrides: Record<string, unknown> = {}): any {
+  return {
+    taskId: "task-uuid-pm-1",
+    destination: "ada@example.com",
+    priority: "normal",
+    renderedContent: { content: { subject: "Order shipped", text: "Order #9481 is on its way." } },
+    ...overrides,
+  };
+}
+
+const POSTMARK_SENT = {
+  To: "ada@example.com",
+  SubmittedAt: "2026-12-14T10:00:00.0000000Z",
+  MessageID: POSTMARK_ID,
+  ErrorCode: 0,
+  Message: "OK",
+};
+
+/** A Postmark refusal: HTTP 422 with its ErrorCode. */
+const postmarkError = (code: number, message: string) => ({ ErrorCode: code, Message: message });
+
+function postmarkBounce(overrides: Record<string, unknown> = {}) {
+  return {
+    RecordType: "Bounce",
+    MessageStream: "outbound",
+    ID: 4323372036854775807,
+    Type: "HardBounce",
+    TypeCode: 1,
+    Name: "Hard bounce",
+    Tag: "",
+    MessageID: POSTMARK_ID,
+    Metadata: {},
+    ServerID: 23,
+    Description:
+      "The server was unable to deliver your message (ex: unknown user, mailbox not found).",
+    Details: "smtp;550 5.1.1 The email account that you tried to reach does not exist.",
+    Email: "ada@example.com",
+    From: "no-reply@example.com",
+    BouncedAt: "2026-12-14T10:05:00Z",
+    DumpAvailable: false,
+    Inactive: true,
+    CanActivate: true,
+    Subject: "Order shipped",
+    ...overrides,
+  };
+}
+
+/** Sends `record` through parseWebhook with the right credentials. */
+async function parsePostmark(record: unknown, transport = postmark()) {
+  const body = JSON.stringify(record);
+  return transport.parseWebhook(JSON.parse(body), body, POSTMARK_AUTH);
+}
+
+describe("PostmarkTransport (Email Provider)", () => {
+  const logger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) as any;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("delivers the email channel and mounts the webhook only with credentials", () => {
+    expect(postmark().channel).toBe("email");
+    expect(postmark().limits).toEqual({ limit: 1000, windowSeconds: 10 });
+    expect(postmark().webhookPath).toBe("/webhooks/postmark");
+    expect(
+      postmark({ webhookUsername: undefined, webhookPassword: undefined }).webhookPath,
+    ).toBeUndefined();
+  });
+
+  it("posts the email to Postmark and returns its MessageID", async () => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+
+    const result = await postmark().send(postmarkTask());
+
+    expect(result).toEqual({ success: true, providerMessageId: POSTMARK_ID });
+    const { url, init, headers, body } = postmarkCall(fetchMock);
+    expect(url).toBe("https://api.postmarkapp.com/email");
+    expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("manual");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(headers).toEqual({
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-Postmark-Server-Token": POSTMARK_TOKEN,
+    });
+    expect(body).toEqual({
+      From: "Acme <no-reply@example.com>",
+      To: "ada@example.com",
+      Subject: "Order shipped",
+      TextBody: "Order #9481 is on its way.",
+      HtmlBody: "<p>Order #9481 is on its way.</p>",
+      MessageStream: "outbound",
+    });
+  });
+
+  it("sends through the configured message stream", async () => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+
+    await postmark({ messageStream: "broadcast" }).send(postmarkTask());
+
+    expect(postmarkCall(fetchMock).body.MessageStream).toBe("broadcast");
+  });
+
+  it.each([
+    [{ serverToken: "" }, "Postmark serverToken is required"],
+    [{ serverToken: "  " }, "Postmark serverToken is required"],
+    [{ from: "" }, "Postmark from is required"],
+    [{ messageStream: " " }, "Postmark messageStream must not be empty"],
+    [{ webhookPassword: undefined }, "Postmark webhookUsername and webhookPassword go together"],
+    [{ webhookUsername: undefined }, "Postmark webhookUsername and webhookPassword go together"],
+    [{ webhookUsername: "a:b" }, "Postmark webhookUsername must not contain ':'"],
+  ])("refuses %o when constructed", (options, message) => {
+    expect(() => postmark(options)).toThrow(message);
+  });
+
+  it("uses the template's own sender, reply-to and subject", async () => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+    const content = {
+      from: "News <news@example.com>",
+      replyTo: "support@example.com",
+      subject: "Weekly digest",
+      text: "Hello",
+    };
+
+    await postmark().send(postmarkTask({ renderedContent: { content } }));
+
+    expect(postmarkCall(fetchMock).body).toMatchObject({
+      From: "News <news@example.com>",
+      ReplyTo: "support@example.com",
+      Subject: "Weekly digest",
+    });
+  });
+
+  it.each([
+    [{ title: "From title", text: "x" }, "From title"],
+    [{ text: "x" }, "Notification"],
+  ])("falls back to the title, then a default, for the subject: %o", async (content, subject) => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+
+    await postmark().send(postmarkTask({ renderedContent: { content } }));
+
+    expect(postmarkCall(fetchMock).body.Subject).toBe(subject);
+  });
+
+  it("sends the template's HTML as is, and escapes text it turns into HTML", async () => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+
+    await postmark().send(
+      postmarkTask({
+        renderedContent: { content: { subject: "s", text: "t", html: "<b>Hi</b>" } },
+      }),
+    );
+    await postmark().send(
+      postmarkTask({ renderedContent: { content: { subject: "s", htmlBody: "<i>Only</i>" } } }),
+    );
+    await postmark().send(
+      postmarkTask({
+        renderedContent: { content: { subject: "s", body: `<script>alert("x")</script>\nbye` } },
+      }),
+    );
+
+    expect(postmarkCall(fetchMock, 0).body).toMatchObject({ TextBody: "t", HtmlBody: "<b>Hi</b>" });
+    expect(postmarkCall(fetchMock, 1).body).not.toHaveProperty("TextBody");
+    expect(postmarkCall(fetchMock, 1).body.HtmlBody).toBe("<i>Only</i>");
+    expect(postmarkCall(fetchMock, 2).body.HtmlBody).toBe(
+      "<p>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;<br>bye</p>",
+    );
+  });
+
+  it("passes the unsubscribe headers notifkit adds", async () => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+    const headers = {
+      "List-Unsubscribe": "<https://notifkit.example/v1/unsubscribe?token=abc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    };
+
+    await postmark().send(postmarkTask({ deliveryOptions: { headers } }));
+    await postmark().send(postmarkTask());
+
+    expect(postmarkCall(fetchMock, 0).body.Headers).toEqual([
+      { Name: "List-Unsubscribe", Value: headers["List-Unsubscribe"] },
+      { Name: "List-Unsubscribe-Post", Value: headers["List-Unsubscribe-Post"] },
+    ]);
+    expect(postmarkCall(fetchMock, 1).body).not.toHaveProperty("Headers");
+  });
+
+  it("fails a task with no text or HTML without calling Postmark", async () => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+
+    const result = await postmark().send(
+      postmarkTask({ renderedContent: { content: { subject: "Only a subject" } } }),
+    );
+
+    expect(result).toEqual({ success: false, retryable: false, error: "No message body on task" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fails a task without a destination without calling Postmark", async () => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+
+    const result = await postmark().send(postmarkTask({ destination: undefined }));
+
+    expect(result).toEqual({
+      success: false,
+      retryable: false,
+      error: "No destination (recipient address) on task",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a list", "ada@example.com, eve@example.com"],
+    ["a display name", "Ada <ada@example.com>"],
+    ["a header injection", "ada@example.com\nBcc: eve@example.com"],
+    ["no @", "ada.example.com"],
+  ])("flags a destination that is %s, without calling Postmark", async (_, destination) => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+
+    const result = await postmark().send(postmarkTask({ destination }));
+
+    expect(result).toEqual({
+      success: false,
+      invalidToken: true,
+      retryable: false,
+      error: "Destination is not a single email address",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("flags an address Postmark refuses as invalid", async () => {
+    stubPostmark(422, postmarkError(300, "Invalid 'To' address: 'ada@example'."));
+
+    const result = await postmark().send(postmarkTask({ destination: "ada@example" }));
+
+    expect(result).toEqual({
+      success: false,
+      invalidToken: true,
+      retryable: false,
+      error: "Postmark error 422: Invalid 'To' address: 'ada@example'. (ErrorCode 300)",
+    });
+  });
+
+  it.each([
+    [
+      422,
+      postmarkError(406, "You tried to send to recipient(s) that have been marked as inactive."),
+      "You tried to send to recipient(s) that have been marked as inactive. (ErrorCode 406)",
+    ],
+    [
+      422,
+      postmarkError(300, "Provide either email TextBody or HtmlBody or both."),
+      "Provide either email TextBody or HtmlBody or both. (ErrorCode 300)",
+    ],
+    [
+      422,
+      postmarkError(
+        412,
+        "While your account is pending approval, all recipient addresses must share the same domain as the 'From' address. The domain of the 'From' address is 'example.com', but you are attempting to send email to the following domain(s): 'example.org'.",
+      ),
+      "While your account is pending approval, all recipient addresses must share the same domain as the 'From' address. The domain of the 'From' address is 'example.com', but you are attempting to send email to the following domain(s): 'example.org'. (ErrorCode 412)",
+    ],
+    [
+      422,
+      postmarkError(
+        400,
+        "The 'From' address you supplied (news@example.com) is not a Sender Signature on your account. Please add and confirm this address in order to be able to use it in the 'From' field of your messages.",
+      ),
+      "The 'From' address you supplied (news@example.com) is not a Sender Signature on your account. Please add and confirm this address in order to be able to use it in the 'From' field of your messages. (ErrorCode 400)",
+    ],
+    [
+      401,
+      postmarkError(10, "Request does not contain a valid Server token."),
+      "Request does not contain a valid Server token. (ErrorCode 10)",
+    ],
+    [302, "", "HTTP 302"],
+  ])("gives up on a %s without flagging the address: %o", async (status, body, reason) => {
+    stubPostmark(status, body);
+
+    const result = await postmark().send(postmarkTask());
+
+    expect(result).toEqual({
+      success: false,
+      retryable: false,
+      error: `Postmark error ${status}: ${reason}`,
+    });
+  });
+
+  it("does not count a 200 that carries an ErrorCode as sent, even with a MessageID", async () => {
+    stubPostmark(200, {
+      ...postmarkError(406, "You tried to send to recipient(s) that have been marked as inactive."),
+      MessageID: POSTMARK_ID,
+    });
+
+    const result = await postmark().send(postmarkTask());
+
+    expect(result).toEqual({
+      success: false,
+      retryable: false,
+      error:
+        "Postmark error 200: You tried to send to recipient(s) that have been marked as inactive. (ErrorCode 406)",
+    });
+  });
+
+  it("waits for capacity after a 429", async () => {
+    stubPostmark(429, postmarkError(429, "Rate limit exceeded"));
+
+    const result = await postmark().send(postmarkTask());
+
+    expect(result).toEqual({
+      success: false,
+      throttled: true,
+      error: "Postmark error 429: Rate limit exceeded (ErrorCode 429)",
+    });
+  });
+
+  it.each([
+    [
+      500,
+      postmarkError(101, "An unexpected error occurred."),
+      "An unexpected error occurred. (ErrorCode 101)",
+    ],
+    [503, postmarkError(100, "Maintenance"), "Maintenance (ErrorCode 100)"],
+    [502, "<html>Bad Gateway</html>", "<html>Bad Gateway</html>"],
+  ])("retries a %s", async (status, body, reason) => {
+    stubPostmark(status, body);
+
+    const result = await postmark().send(postmarkTask());
+
+    expect(result).toEqual({ success: false, error: `Postmark error ${status}: ${reason}` });
+  });
+
+  it("cuts a long error page to 200 characters", async () => {
+    stubPostmark(502, "x".repeat(250));
+
+    const result = await postmark().send(postmarkTask());
+
+    expect(result.error).toBe(`Postmark error 502: ${"x".repeat(200)}…`);
+  });
+
+  it("does not count a 200 without a MessageID as sent", async () => {
+    stubPostmark(200, "<!DOCTYPE html><html>maintenance</html>");
+
+    const result = await postmark().send(postmarkTask());
+
+    expect(result).toEqual({
+      success: false,
+      retryable: false,
+      error: "Postmark answered 200 without a MessageID, so the send is unconfirmed",
+    });
+  });
+
+  it("retries a network error or a timeout", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+
+    const result = await postmark().send(postmarkTask());
+
+    expect(result).toEqual({ success: false, error: "fetch failed" });
+  });
+
+  it("sends with delivery's own signal, so delivery can cancel it", async () => {
+    const fetchMock = stubPostmark(200, POSTMARK_SENT);
+    const worker = new AbortController();
+
+    await postmark().send(postmarkTask({ signal: worker.signal }));
+    await postmark().send(postmarkTask());
+
+    expect(postmarkCall(fetchMock, 0).init.signal).toBe(worker.signal);
+    expect(postmarkCall(fetchMock, 1).init.signal).toBeInstanceOf(AbortSignal);
+    expect(postmarkCall(fetchMock, 1).init.signal).not.toBe(worker.signal);
+  });
+
+  it("logs a failed send without the token", async () => {
+    stubPostmark(401, postmarkError(10, "Bad token"));
+    const log = logger();
+
+    await postmark({ logger: log }).send(postmarkTask());
+
+    expect(log.warn).toHaveBeenCalledWith(
+      {
+        taskId: "task-uuid-pm-1",
+        status: 401,
+        errorCode: 10,
+        error: "Bad token (ErrorCode 10)",
+        invalidToken: false,
+      },
+      "Postmark send failed",
+    );
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(POSTMARK_TOKEN);
+  });
+});
+
+describe("PostmarkTransport (Webhooks)", () => {
+  const logger = () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) as any;
+
+  it("accepts a webhook carrying the configured credentials, in any header case", () => {
+    const body = JSON.stringify(postmarkBounce());
+
+    expect(postmark().verifyWebhook(body, POSTMARK_AUTH)).toBe(true);
+    expect(postmark().verifyWebhook(body, { Authorization: [POSTMARK_AUTH.authorization] })).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    ["no credentials", {}],
+    [
+      "another password",
+      { authorization: `Basic ${Buffer.from("notifkit-hook:guess").toString("base64")}` },
+    ],
+    [
+      "another user",
+      { authorization: `Basic ${Buffer.from("admin:hook-secret-123").toString("base64")}` },
+    ],
+    ["a bearer token", { authorization: "Bearer hook-secret-123" }],
+    ["the credentials in clear", { authorization: "Basic notifkit-hook:hook-secret-123" }],
+  ])("refuses a webhook with %s", (_, headers) => {
+    expect(postmark().verifyWebhook(JSON.stringify(postmarkBounce()), headers)).toBe(false);
+  });
+
+  it("refuses every webhook when no credentials are configured", () => {
+    const log = logger();
+
+    expect(
+      postmark({
+        webhookUsername: undefined,
+        webhookPassword: undefined,
+        logger: log,
+      }).verifyWebhook(JSON.stringify(postmarkBounce()), POSTMARK_AUTH),
+    ).toBe(false);
+    expect(log.error).toHaveBeenCalledWith(
+      "Postmark webhook rejected: webhookUsername and webhookPassword are not configured",
+    );
+  });
+
+  it("maps a hard bounce, with what Postmark said", async () => {
+    expect(await parsePostmark(postmarkBounce())).toEqual([
+      {
+        providerMessageId: POSTMARK_ID,
+        status: "bounced",
+        bounceType: "hard",
+        recipient: "ada@example.com",
+        timestamp: new Date("2026-12-14T10:05:00Z"),
+        metadata: {
+          recordType: "Bounce",
+          type: "HardBounce",
+          typeCode: 1,
+          description:
+            "The server was unable to deliver your message (ex: unknown user, mailbox not found).",
+          details: "smtp;550 5.1.1 The email account that you tried to reach does not exist.",
+          inactive: true,
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    // Only a mailbox that is gone suppresses the address.
+    ["BadEmailAddress", 100000, "hard"],
+    ["SoftBounce", 4096, "soft"],
+    ["Transient", 2, "soft"],
+    ["DnsError", 256, "soft"],
+    ["Blocked", 100006, "soft"],
+    ["DMARCPolicy", 100009, "soft"],
+    ["Unknown", 2048, "soft"],
+    ["SMTPApiError", 100007, "soft"],
+    ["TemplateRenderingFailed", 100010, "soft"],
+  ])("maps a %s bounce (TypeCode %s) to a %s bounce", async (type, code, bounceType) => {
+    const [event] = await parsePostmark(postmarkBounce({ Type: type, TypeCode: code }));
+
+    expect(event).toMatchObject({ status: "bounced", bounceType });
+  });
+
+  it.each([
+    [postmarkBounce({ Type: "SpamComplaint", TypeCode: 100001 }), "complained"],
+    [
+      postmarkBounce({ RecordType: "SpamComplaint", Type: "SpamComplaint", TypeCode: 100001 }),
+      "complained",
+    ],
+    [postmarkBounce({ Type: "Unsubscribe", TypeCode: 16 }), "unsubscribed"],
+  ])("maps %o", async (record, status) => {
+    const [event] = await parsePostmark(record);
+
+    expect(event).toMatchObject({ status, recipient: "ada@example.com" });
+    expect(event).not.toHaveProperty("bounceType");
+  });
+
+  it.each([
+    ["AutoResponder"],
+    ["Subscribe"],
+    ["AddressChange"],
+    ["ChallengeVerification"],
+    ["OpenRelayTest"],
+    ["VirusNotification"],
+    ["SpamNotification"],
+    ["InboundError"],
+    ["ManuallyDeactivated"],
+    ["Unconfirmed"],
+  ])("ignores a %s bounce record, which is not a failure to deliver", async (type) => {
+    expect(await parsePostmark(postmarkBounce({ Type: type }))).toEqual([]);
+  });
+
+  it("maps an open and a click, with the clicked link", async () => {
+    const [open] = await parsePostmark({
+      RecordType: "Open",
+      MessageStream: "outbound",
+      FirstOpen: true,
+      MessageID: POSTMARK_ID,
+      Recipient: "ada@example.com",
+      ReceivedAt: "2026-12-14T10:10:00Z",
+    });
+    const [click] = await parsePostmark({
+      RecordType: "Click",
+      MessageStream: "outbound",
+      ClickLocation: "HTML",
+      OriginalLink: "https://example.com/orders/9481",
+      MessageID: POSTMARK_ID,
+      Recipient: "ada@example.com",
+      ReceivedAt: "2026-12-14T10:11:00Z",
+    });
+
+    expect(open).toMatchObject({
+      status: "opened",
+      recipient: "ada@example.com",
+      timestamp: new Date("2026-12-14T10:10:00Z"),
+    });
+    expect(click).toMatchObject({
+      status: "clicked",
+      metadata: expect.objectContaining({ url: "https://example.com/orders/9481" }),
+    });
+  });
+
+  it.each([
+    [{ Origin: "Recipient", SuppressSending: true, SuppressionReason: "ManualSuppression" }, 1],
+    // Its bounce or complaint has its own webhook.
+    [{ Origin: "Recipient", SuppressSending: true, SuppressionReason: "SpamComplaint" }, 0],
+    [{ Origin: "Recipient", SuppressSending: true, SuppressionReason: "HardBounce" }, 0],
+    // Someone at the account suppressed it, not the recipient.
+    [{ Origin: "Customer", SuppressSending: true, SuppressionReason: "ManualSuppression" }, 0],
+    // A reactivation.
+    [{ Origin: "Customer", SuppressSending: false, SuppressionReason: null }, 0],
+  ])("maps a subscription change %o to %s unsubscribe", async (change, count) => {
+    const events = await parsePostmark({
+      RecordType: "SubscriptionChange",
+      MessageID: POSTMARK_ID,
+      ServerID: 23,
+      MessageStream: "outbound",
+      ChangedAt: "2026-12-14T10:20:00Z",
+      Recipient: "ada@example.com",
+      ...change,
+    });
+
+    expect(events).toHaveLength(count);
+    if (count)
+      expect(events[0]).toMatchObject({ status: "unsubscribed", recipient: "ada@example.com" });
+  });
+
+  it.each([
+    [{ RecordType: "Delivery", MessageID: POSTMARK_ID, Recipient: "ada@example.com" }],
+    [postmarkBounce({ MessageID: undefined })],
+    [postmarkBounce({ MessageID: null })],
+    [{ MessageID: POSTMARK_ID }],
+  ])("ignores %o", async (record) => {
+    expect(await parsePostmark(record)).toEqual([]);
+  });
+
+  it("falls back to now for a missing or unreadable date", async () => {
+    const [missing] = await parsePostmark(postmarkBounce({ BouncedAt: undefined }));
+    const [unreadable] = await parsePostmark(postmarkBounce({ BouncedAt: "yesterday" }));
+
+    expect(Date.now() - missing!.timestamp!.getTime()).toBeLessThan(5_000);
+    expect(Date.now() - unreadable!.timestamp!.getTime()).toBeLessThan(5_000);
+  });
+
+  it("reads only a webhook with the right credentials", async () => {
+    const body = JSON.stringify(postmarkBounce());
+
+    expect(await postmark().parseWebhook(JSON.parse(body), body, {})).toEqual([]);
+    expect(await postmark().parseWebhook(postmarkBounce())).toEqual([]);
+    expect(await postmark().parseWebhook(postmarkBounce(), body)).toEqual([]);
+  });
+
+  it("ignores a body that isn't a record", async () => {
+    const body = "not json";
+
+    expect(await postmark().parseWebhook(body, body, POSTMARK_AUTH)).toEqual([]);
+  });
+});
