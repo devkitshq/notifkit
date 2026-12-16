@@ -6,7 +6,7 @@
  * when one falls behind its workspace package.json.
  */
 
-export const NOTIFKIT_VERSION = "0.1.26";
+export const NOTIFKIT_VERSION = "1.0.0";
 
 export type ProviderId =
   | "console"
