@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "notifkit": "^0.1.0"
+    "notifkit": "^0.1.0 || ^1.0.0"
   },
   "devDependencies": {
     "notifkit": "file:../../",

@@ -19,7 +19,7 @@
     "web-push": "^4.0.0"
   },
   "peerDependencies": {
-    "notifkit": "^0.1.0"
+    "notifkit": "^0.1.0 || ^1.0.0"
   },
   "devDependencies": {
     "@types/web-push": "^3.6.4",

@@ -19,7 +19,7 @@
     "resend": "^6.26.0"
   },
   "peerDependencies": {
-    "notifkit": "^0.1.0"
+    "notifkit": "^0.1.0 || ^1.0.0"
   },
   "devDependencies": {
     "notifkit": "file:../../",
