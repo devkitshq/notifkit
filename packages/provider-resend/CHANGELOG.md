@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/devkitshq/notifkit/compare/provider-resend-v0.1.7...provider-resend-v0.1.8) (2026-12-16)
+
+
+### Bug Fixes
+
+* **providers:** accept notifkit 1.x as a peer ([fa5ef50](https://github.com/devkitshq/notifkit/commit/fa5ef50aa61436c5fc29317d882546edc1f27265))
+
 ## [0.1.7](https://github.com/devkitshq/notifkit/compare/provider-resend-v0.1.6...provider-resend-v0.1.7) (2026-11-21)
 
 
