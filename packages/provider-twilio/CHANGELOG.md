@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/devkitshq/notifkit/compare/provider-twilio-v0.1.5...provider-twilio-v0.1.6) (2026-12-16)
+
+
+### Bug Fixes
+
+* **providers:** accept notifkit 1.x as a peer ([fa5ef50](https://github.com/devkitshq/notifkit/commit/fa5ef50aa61436c5fc29317d882546edc1f27265))
+
 ## [0.1.5](https://github.com/devkitshq/notifkit/compare/provider-twilio-v0.1.4...provider-twilio-v0.1.5) (2026-11-25)
 
 

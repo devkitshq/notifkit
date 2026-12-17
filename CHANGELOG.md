@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.0.0](https://github.com/devkitshq/notifkit/compare/notifkit-v0.1.28...notifkit-v1.0.0) (2026-12-16)
+
+
+### Features
+
+* add in-app inbox ([ad3fd94](https://github.com/devkitshq/notifkit/commit/ad3fd947bb1045962d56c8075b8e5a03542287f3))
+* **in-app:** browser inbox routes with optional HMAC user hash ([d03899b](https://github.com/devkitshq/notifkit/commit/d03899b7f828547dda4daebf16fc7b28215655a4))
+* **in-app:** delete one, chosen or all inbox messages ([95c9301](https://github.com/devkitshq/notifkit/commit/95c9301cf5f9dddff97045a40018e4bc987b8fe4))
+* **in-app:** filter inbox by read state, template, time, content and ids ([87ef180](https://github.com/devkitshq/notifkit/commit/87ef18055449ffc32b6f824c25114c30f9aa089a))
+* **in-app:** log first read as an opened event ([aa4d5df](https://github.com/devkitshq/notifkit/commit/aa4d5df08c8dc6b175600982d92db01c73a7b82f))
+* **in-app:** mark a message unread ([106e926](https://github.com/devkitshq/notifkit/commit/106e92610ca5e683bdcc6501940ea670112ee163))
+
+
+### Bug Fixes
+
+* **api:** accept credentials from headers only ([9943acf](https://github.com/devkitshq/notifkit/commit/9943acf7d8008386e99253b162ba9c56a72ed9c9))
+* **create-notifkit:** scaffold apps on notifkit 1.0.0 ([2e73b2d](https://github.com/devkitshq/notifkit/commit/2e73b2d0e7cb472bfcd7794f348092a747f6248a))
+* **in-app:** always deliver to the user's one inbox ([a885094](https://github.com/devkitshq/notifkit/commit/a88509481065c598d3f691bc100899a65f3155b7))
+* **in-app:** deliver scheduled messages, validate cursors, inbox retention, user logs ([070f392](https://github.com/devkitshq/notifkit/commit/070f3920785b040248de076154f1551a4d75ab4f))
+* **in-app:** partial index for unread messages, test replay dedupe ([a50691a](https://github.com/devkitshq/notifkit/commit/a50691a20f52e79f5d2a474d4415c7e10d22e162))
+* **providers:** accept notifkit 1.x as a peer ([fa5ef50](https://github.com/devkitshq/notifkit/commit/fa5ef50aa61436c5fc29317d882546edc1f27265))
+
+
+### Performance Improvements
+
+* **in-app:** store message in one query ([85006f0](https://github.com/devkitshq/notifkit/commit/85006f0e232cc5a35f90b98434b4e575ae7aaaf7))
+
 ## [0.1.28](https://github.com/devkitshq/notifkit/compare/notifkit-v0.1.27...notifkit-v0.1.28) (2026-12-08)
 
 

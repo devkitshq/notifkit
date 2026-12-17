@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.10](https://github.com/devkitshq/notifkit/compare/create-notifkit-v0.1.9...create-notifkit-v0.1.10) (2026-12-16)
+
+
+### Bug Fixes
+
+* **create-notifkit:** scaffold apps on notifkit 1.0.0 ([2e73b2d](https://github.com/devkitshq/notifkit/commit/2e73b2d0e7cb472bfcd7794f348092a747f6248a))
+
 ## [0.1.9](https://github.com/devkitshq/notifkit/compare/create-notifkit-v0.1.8...create-notifkit-v0.1.9) (2026-12-08)
 
 
