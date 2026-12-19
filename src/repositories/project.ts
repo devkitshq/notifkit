@@ -1,4 +1,4 @@
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, sql } from "drizzle-orm";
 import type { Db } from "@/index.js";
 import {
   users,
@@ -21,6 +21,8 @@ export class ProjectRepository {
         rateLimitRpm: projects.rateLimitRpm,
         throttleLimit: projects.throttleLimit,
         throttleWindowHours: projects.throttleWindowHours,
+        // Whether one is set, never the secret itself.
+        inboxSecretSet: sql<boolean>`${projects.inboxSecret} is not null`,
         createdAt: projects.createdAt,
       })
       .from(projects)

@@ -418,6 +418,8 @@ export interface ProjectRecord {
   rateLimitRpm?: number | null;
   throttleLimit?: number | null;
   throttleWindowHours?: number | null;
+  /** True when per-user inbox hashes are required. The secret itself is never returned. */
+  inboxSecretSet?: boolean;
   createdAt: string;
 }
 

@@ -510,6 +510,16 @@ describe("ProjectRepository", () => {
     expect(await repo.updateSettings(randomUUID(), { throttleLimit: 1 })).toBe(false);
   });
 
+  it("lists whether an inbox secret is set, never the secret", async () => {
+    const repo = new ProjectRepository(infra.db);
+    const row = async () => (await repo.list()).find((p) => p.id === P)!;
+    await repo.updateSettings(P, { inboxSecret: "s".repeat(32) });
+    expect(await row()).toMatchObject({ inboxSecretSet: true });
+    expect(await row()).not.toHaveProperty("inboxSecret");
+    await repo.updateSettings(P, { inboxSecret: null });
+    expect((await row()).inboxSecretSet).toBe(false);
+  });
+
   it("creates, lists and deletes API keys within a project", async () => {
     const repo = new ProjectRepository(infra.db);
     const a = await repo.createApiKey(P, "hash-a");

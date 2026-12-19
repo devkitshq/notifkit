@@ -4,13 +4,14 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { FolderKey, Plus, Copy, Trash2, AlertCircle, Eye, EyeOff } from "lucide-react";
+import { FolderKey, Plus, Copy, Trash2, AlertCircle, Eye, EyeOff, Bell } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 
 interface Project {
   id: string;
   name: string;
   rateLimitRpm: number | null;
+  inboxSecretSet?: boolean;
   createdAt: string;
 }
 
@@ -30,6 +31,9 @@ export default function ProjectsPage() {
 
   const [newlyGeneratedKey, setNewlyGeneratedKey] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
+  const [newInboxSecret, setNewInboxSecret] = useState<string | null>(null);
+
+  const selectedProject = projects.find((p) => p.id === selectedProjectId);
 
   const fetchProjects = async () => {
     try {
@@ -72,6 +76,7 @@ export default function ProjectsPage() {
       void fetchApiKeys(selectedProjectId);
       setNewlyGeneratedKey(null);
       setShowKey(false);
+      setNewInboxSecret(null);
     } else {
       setApiKeys([]);
     }
@@ -131,6 +136,59 @@ export default function ProjectsPage() {
       }
     } catch (_err) {
       toast.error("Failed to generate key");
+    }
+  };
+
+  // Changing or removing the secret breaks every user hash your backend has handed out.
+  const saveInboxSecret = async (inboxSecret: string | null) => {
+    if (!selectedProjectId) return false;
+    try {
+      const res = await fetch(`${apiUrl}/v1/projects/${selectedProjectId}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${adminKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ inboxSecret }),
+      });
+      if (!res.ok) {
+        toast.error("Failed to update inbox secret");
+        return false;
+      }
+      void fetchProjects();
+      return true;
+    } catch (_err) {
+      toast.error("Failed to update inbox secret");
+      return false;
+    }
+  };
+
+  const handleGenerateInboxSecret = async () => {
+    if (
+      selectedProject?.inboxSecretSet &&
+      !confirm(
+        "Replace the inbox secret? Browsers using hashes made with the old one get 401 until your backend uses the new one.",
+      )
+    )
+      return;
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const secret = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    if (await saveInboxSecret(secret)) {
+      setNewInboxSecret(secret);
+      toast.success("Inbox secret set");
+    }
+  };
+
+  const handleRemoveInboxSecret = async () => {
+    if (
+      !confirm(
+        "Turn off the inbox secret? Anyone with the project id and a user id can then read that user's inbox.",
+      )
+    )
+      return;
+    if (await saveInboxSecret(null)) {
+      setNewInboxSecret(null);
+      toast.success("Inbox secret removed");
     }
   };
 
@@ -346,6 +404,84 @@ export default function ProjectsPage() {
                       ))}
                     </div>
                   )}
+
+                  <div className="mt-8 pt-6 border-t border-border">
+                    <div className="flex justify-between items-center mb-2">
+                      <h3 className="font-semibold text-base flex items-center gap-2">
+                        <Bell className="w-4 h-4" />
+                        Inbox secret
+                        <span
+                          className={`text-xs font-normal px-2 py-0.5 rounded-full border border-border ${
+                            selectedProject?.inboxSecretSet
+                              ? "text-foreground"
+                              : "text-muted-foreground"
+                          }`}
+                        >
+                          {selectedProject?.inboxSecretSet ? "On" : "Off"}
+                        </span>
+                      </h3>
+                      <div className="flex gap-2">
+                        {selectedProject?.inboxSecretSet && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-destructive"
+                            onClick={() => {
+                              void handleRemoveInboxSecret();
+                            }}
+                          >
+                            Turn off
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            void handleGenerateInboxSecret();
+                          }}
+                        >
+                          {selectedProject?.inboxSecretSet ? "Replace" : "Generate"}
+                        </Button>
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground mb-4">
+                      Lets browsers read only their own user's in-app inbox. Your backend signs each
+                      user id with it (<code>inboxUserHash</code>).
+                    </p>
+
+                    {newInboxSecret && (
+                      <div className="p-4 rounded-lg bg-muted border border-border space-y-3">
+                        <div className="flex items-start gap-2">
+                          <AlertCircle className="w-4 h-4 mt-0.5 text-foreground" />
+                          <div>
+                            <p className="font-medium text-sm text-foreground">
+                              Copy it into your backend as INBOX_SECRET
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-1">
+                              It won&apos;t be shown again.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 bg-background rounded-md p-2 border border-border">
+                          <code className="flex-1 text-xs font-mono break-all text-foreground">
+                            {newInboxSecret}
+                          </code>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 shrink-0"
+                            aria-label="Copy inbox secret"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(newInboxSecret);
+                              toast.success("Copied to clipboard!");
+                            }}
+                          >
+                            <Copy className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </CardContent>
