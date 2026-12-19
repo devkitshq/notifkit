@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/devkitshq/notifkit/compare/notifkit-v1.0.0...notifkit-v1.0.0) (2026-12-19)
+
+
+### Features
+
+* **dashboard:** set the inbox secret from the Projects page ([b3ddaa9](https://github.com/devkitshq/notifkit/commit/b3ddaa98fc0d5fbbd3568d028a74753cdeeaf238))
+
 ## [1.0.0](https://github.com/devkitshq/notifkit/compare/notifkit-v0.1.28...notifkit-v1.0.0) (2026-12-16)
 
 
