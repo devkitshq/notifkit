@@ -426,7 +426,7 @@ export class EnricherWorker extends BaseWorker {
           for (const channel of userChannels) {
             const channelContacts = usable(channel);
             // Push resolves its tokens at send time; other channels get one task per address.
-            const resolved: ({ id: string; target: string } | undefined)[] =
+            const resolved: ({ id: string; target: string; connectionId?: string } | undefined)[] =
               channel === "push" ? [undefined] : channelContacts;
             if (resolved.length === 0) {
               this.logger.info(
@@ -473,6 +473,7 @@ export class EnricherWorker extends BaseWorker {
                 fallbackChain: fallbackChain?.length ? fallbackChain : undefined,
                 // Saves the engine a second contacts read.
                 contactId: contact?.id,
+                connectionId: contact?.connectionId,
                 destination,
                 campaignId: raw.campaignId,
                 workflowInstanceId: raw.workflowInstanceId,

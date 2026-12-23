@@ -1,3 +1,6 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { projectConnections } from "@/db/schema.js";
+import { HttpError } from "../http.js";
 import type { Logger } from "@/logger/index.js";
 import type { RedisClient } from "@/redis/index.js";
 import type { StreamProducer } from "@/queue/index.js";
@@ -10,12 +13,7 @@ import type {
   SegmentRepository,
   AdminUserRepository,
 } from "@/repositories/index.js";
-import {
-  PUBSUB_CHANNELS,
-  type Preferences,
-  type UserContactInput,
-  type ContactChannel,
-} from "@/contracts/index.js";
+import { PUBSUB_CHANNELS, type Preferences, type UserContactInput } from "@/contracts/index.js";
 import type { RouteContext } from "../router.js";
 import type { LiveDeliveryEvents } from "../live-events.js";
 import type { Db } from "@/db/index.js";
@@ -34,6 +32,7 @@ export interface Deps {
   db: Db;
   /** Delivery outcomes for GET /v1/events/stream. */
   liveEvents: LiveDeliveryEvents;
+  connectionSecret?: string;
 }
 
 // email/phone/pushToken arrive normalised to string[] by Zod.
@@ -49,30 +48,8 @@ export interface InlineUserLike {
   preferences?: Preferences;
 }
 
-interface ResolvedContact {
-  channel: ContactChannel;
-  target: string;
-  label?: string;
-  isPrimary?: boolean;
-  enabled?: boolean;
-  preferences?: Preferences;
-}
-
-export function contactsOf(user: InlineUserLike): ResolvedContact[] {
-  const list: ResolvedContact[] = [];
-
-  if (user.contacts && Array.isArray(user.contacts)) {
-    for (const c of user.contacts) {
-      list.push({
-        channel: c.channel,
-        target: c.target,
-        label: c.label,
-        isPrimary: c.isPrimary,
-        enabled: c.enabled,
-        preferences: c.preferences,
-      });
-    }
-  }
+export function contactsOf(user: InlineUserLike): UserContactInput[] {
+  const list = [...(user.contacts ?? [])];
 
   if (user.email) {
     for (const target of user.email) {
@@ -93,11 +70,29 @@ export function contactsOf(user: InlineUserLike): ResolvedContact[] {
   return list;
 }
 
+export async function validateConnections(db: Db, projectId: string, contacts: UserContactInput[]) {
+  const ids = contacts.flatMap((c) => (c.connectionId ? [c.connectionId] : []));
+  if (!ids.length) return;
+  const rows = await db
+    .select({ id: projectConnections.id, provider: projectConnections.provider })
+    .from(projectConnections)
+    .where(and(eq(projectConnections.projectId, projectId), inArray(projectConnections.id, ids)));
+  const providers = new Map(rows.map((row) => [row.id, row.provider]));
+  if (contacts.some((c) => c.connectionId && providers.get(c.connectionId) !== c.channel)) {
+    throw new HttpError(400, "invalid_connection");
+  }
+}
+
 export async function persistUsers(
   deps: Deps,
   users: InlineUserLike[],
   projectId: string,
 ): Promise<void> {
+  await validateConnections(
+    deps.db,
+    projectId,
+    users.flatMap((u) => u.contacts ?? []),
+  );
   const usersList = users.map((u) => {
     const primaryEmail = u.email?.[0] ?? u.contacts?.find((c) => c.channel === "email")?.target;
 
@@ -112,11 +107,12 @@ export async function persistUsers(
     };
   });
 
-  const contactsList: any[] = [];
+  const contactsList: (UserContactInput & { userId: string })[] = [];
   for (const u of users) {
     for (const c of contactsOf(u)) {
       contactsList.push({
         userId: u.id,
+        connectionId: c.connectionId,
         channel: c.channel,
         target: c.target,
         preferences: c.preferences ?? {},

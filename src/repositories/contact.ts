@@ -58,6 +58,7 @@ export class ContactRepository {
       id: r.id,
       userId,
       channel: r.channel as ContactChannel,
+      connectionId: r.connectionId ?? undefined,
       target: r.target,
       preferences: { topics: topicsByContact.get(r.id) ?? {} },
       active: r.enabled,
@@ -95,6 +96,7 @@ export class ContactRepository {
         userId: users.externalId,
         id: userContacts.id,
         channel: userContacts.channel,
+        connectionId: userContacts.connectionId,
         target: userContacts.target,
         enabled: userContacts.enabled,
       })
@@ -139,6 +141,7 @@ export class ContactRepository {
         id: row.id,
         userId: row.userId,
         channel: row.channel as ContactChannel,
+        connectionId: row.connectionId ?? undefined,
         target: row.target,
         preferences: topics ? { topics } : {},
         active: row.enabled,
@@ -166,6 +169,7 @@ export class ContactRepository {
     channel: ContactChannel,
     target: string,
     preferences: Preferences = {},
+    connectionId?: string,
   ): Promise<void> {
     const internalUserIdRows = await this.db
       .select({ id: users.id })
@@ -180,13 +184,17 @@ export class ContactRepository {
         userId: internalId,
         channel: channel as any,
         target,
+        connectionId,
         enabled: true,
       })
       .onConflictDoUpdate({
         target: [userContacts.userId, userContacts.channel, userContacts.target],
         // Re-adding a contact re-enables it; this is also how a device token
         // deactivated by an invalid-token response comes back.
-        set: { enabled: true },
+        set: {
+          enabled: true,
+          connectionId: drizzleSql`coalesce(excluded.connection_id, ${userContacts.connectionId})`,
+        },
       })
       .returning({ id: userContacts.id });
 
@@ -213,6 +221,7 @@ export class ContactRepository {
       channel: ContactChannel;
       target: string;
       preferences?: Preferences;
+      connectionId?: string;
     }>,
   ): Promise<void> {
     if (contactsList.length === 0) return;
@@ -263,13 +272,17 @@ export class ContactRepository {
         validContacts.map((c) => ({
           userId: idMap.get(c.userId)!,
           channel: c.channel as any,
+          connectionId: c.connectionId,
           target: c.target,
           enabled: true,
         })),
       )
       .onConflictDoUpdate({
         target: [userContacts.userId, userContacts.channel, userContacts.target],
-        set: { enabled: true },
+        set: {
+          enabled: true,
+          connectionId: drizzleSql`coalesce(excluded.connection_id, ${userContacts.connectionId})`,
+        },
       })
       .returning({
         id: userContacts.id,

@@ -75,6 +75,29 @@ export const userSegments = pgTable(
   }),
 );
 
+export const projectConnections = pgTable(
+  "project_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    provider: channelEnum("provider").notNull(),
+    teamId: text("team_id").notNull(),
+    botUserId: text("bot_user_id").notNull(),
+    displayName: text("display_name").notNull(),
+    credentials: text("credentials").notNull(),
+    broken: boolean("broken").notNull().default(false),
+  },
+  (table) => ({
+    workspace: unique("project_connections_workspace").on(
+      table.projectId,
+      table.provider,
+      table.teamId,
+    ),
+  }),
+);
+
 export const userContacts = pgTable(
   "user_contacts",
   {
@@ -84,12 +107,16 @@ export const userContacts = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     channel: channelEnum("channel").notNull(),
     target: text("target").notNull(),
+    connectionId: uuid("connection_id").references(() => projectConnections.id, {
+      onDelete: "set null",
+    }),
     label: text("label"),
     isPrimary: boolean("is_primary").notNull().default(false),
     enabled: boolean("enabled").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => ({
+    connectionIdx: index("contact_connection_idx").on(table.connectionId),
     unq: unique().on(table.userId, table.channel, table.target),
   }),
 );

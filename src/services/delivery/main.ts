@@ -21,6 +21,7 @@ import {
 } from "@/index.js";
 import { upsertOutboxProviderIds } from "@/db/bulk.js";
 import type { Db } from "@/db/index.js";
+import { ConnectionCache } from "@/repositories/connection.js";
 import { scheduledPayloads } from "@/db/schema.js";
 import { sql as drizzleSql } from "drizzle-orm";
 import { ContactRepository, IdempotencyGuard, TemplateRepository } from "@/index.js";
@@ -36,7 +37,7 @@ import {
   shutdownWorker,
   uniqueConsumerId,
 } from "@/workers/bootstrap.js";
-import { BatchProcessor, CircuitBreaker } from "@/shared/index.js";
+import { BatchProcessor, CircuitBreaker, LRUCache } from "@/shared/index.js";
 import { publishDeliveryEvents } from "./live-events.js";
 import { ProviderThrottle } from "./throttle.js";
 import { metrics } from "@/metrics/index.js";
@@ -101,6 +102,7 @@ export interface DeliveryWorkerOptions extends WorkerOptions {
   eventsProducer: any;
   globalEmitter: typeof globalEmitter;
   db: Db;
+  connections?: ConnectionCache;
   providerThrottle?: ProviderThrottle;
   /** Renders tasks that arrive without `renderedContent`. */
   templateCache?: TemplateCache;
@@ -118,7 +120,8 @@ export class DeliveryWorker extends BaseWorker {
 
   private eventProcessor: BatchProcessor<any, void>;
   private outboxUpdateProcessor: BatchProcessor<any, void>;
-  private breakers = new Map<string, CircuitBreaker>();
+  private readonly connections?: ConnectionCache;
+  private readonly breakers = new LRUCache<string, CircuitBreaker>(2000, Infinity);
   private readonly providerThrottle: ProviderThrottle;
   private readonly templateCache?: TemplateCache;
   private readonly inbox: InAppTransport;
@@ -132,6 +135,7 @@ export class DeliveryWorker extends BaseWorker {
     this.contactRepo = options.contactRepo;
     this.eventsProducer = options.eventsProducer;
     this.globalEmitter = options.globalEmitter;
+    this.connections = options.connections;
     this.db = options.db;
     this.providerThrottle =
       options.providerThrottle ?? new ProviderThrottle(options.redis, this.logger);
@@ -428,7 +432,14 @@ export class DeliveryWorker extends BaseWorker {
     };
 
     let registered: Transport[] = this.transportRegistry.getAll(task.channel);
-    if (task.channel === "in-app" && registered.length === 0) registered = [this.inbox];
+    const hook = registered[0]?.connection;
+    const installed =
+      task.connectionId && hook
+        ? await this.connections?.resolve(task.projectId, task.channel, task.connectionId, hook)
+        : undefined;
+    const budget = task.connectionId ?? task.channel;
+    if (task.connectionId) registered = installed ? [installed.transport] : [];
+    else if (task.channel === "in-app" && registered.length === 0) registered = [this.inbox];
     // Only the providers that can read this address: one that can't would call
     // it dead (FCM with a Web Push subscription) and deactivate the contact.
     const transports: any[] = registered.filter((t) => t.accepts?.(task.destination ?? "") ?? true);
@@ -436,7 +447,9 @@ export class DeliveryWorker extends BaseWorker {
     if (transports.length === 0) {
       this.logger.warn(
         { taskId: task.taskId, channel: task.channel },
-        "no transport for this channel and destination — dropping",
+        task.connectionId && !this.connections
+          ? "Set CONNECTION_SECRET on the delivery worker to send through workspace connections"
+          : "no transport for this channel and destination — dropping",
       );
       const fallbackTriggered = await fallbackToNextChannel("no_transport");
       if (!fallbackTriggered) {
@@ -458,7 +471,7 @@ export class DeliveryWorker extends BaseWorker {
     let retryAfterMs = Infinity;
     let windowMs = Infinity;
     for (let i = 0; i < transports.length; i++) {
-      const gate = await this.providerGate(task.channel, transports, i);
+      const gate = await this.providerGate(budget, transports, i);
       if (gate.allowed) {
         startAt = i;
         break;
@@ -545,7 +558,7 @@ export class DeliveryWorker extends BaseWorker {
       for (let i = startAt; i < transports.length; i++) {
         const transport = transports[i];
         // The first provider's slot was taken above; later ones spend their own.
-        if (i > startAt && !(await this.providerGate(task.channel, transports, i)).allowed) {
+        if (i > startAt && !(await this.providerGate(budget, transports, i)).allowed) {
           continue;
         }
         const elapsedMs = Date.now() - tDispatchStart;
@@ -561,7 +574,7 @@ export class DeliveryWorker extends BaseWorker {
         const timeoutMs = Math.min(configuredTimeoutMs, remainingBudgetMs);
 
         try {
-          const breaker = this.getBreaker(providerKey(task.channel, transports, i));
+          const breaker = this.getBreaker(providerKey(budget, transports, i));
 
           result = await breaker.execute(async () => {
             const controller = new AbortController();
@@ -602,6 +615,10 @@ export class DeliveryWorker extends BaseWorker {
         } catch (err: any) {
           result = { success: false, error: err.message, retryable: err.retryable };
         }
+      }
+
+      if (result.brokenConnection && installed) {
+        result.retryable = await installed.markBrokenAndCheckForReplacement();
       }
 
       if (isPush && result.invalidToken) {
@@ -812,7 +829,11 @@ export async function startDeliveryWorker() {
     logger,
   });
 
+  const connections = config.CONNECTION_SECRET
+    ? new ConnectionCache(db, redis.native, config.CONNECTION_SECRET)
+    : undefined;
   worker = new DeliveryWorker({
+    connections,
     consumer,
     pendingScanner,
     logger,
@@ -831,8 +852,14 @@ export async function startDeliveryWorker() {
 
   // Delivery renders templates, so it needs template invalidations too.
   subscriber = redis.native.duplicate({ enableAutoPipelining: false });
-  await subscriber.subscribe(PUBSUB_CHANNELS.TEMPLATE_INVALIDATED);
-  subscriber.on("message", (_channel: string, key: string) => templateCache.invalidateKey(key));
+  await subscriber.subscribe(
+    PUBSUB_CHANNELS.TEMPLATE_INVALIDATED,
+    PUBSUB_CHANNELS.CONNECTION_INVALIDATED,
+  );
+  subscriber.on("message", (channel: string, key: string) => {
+    if (channel === PUBSUB_CHANNELS.CONNECTION_INVALIDATED) connections?.invalidate(key);
+    else templateCache.invalidateKey(key);
+  });
 
   // Outcomes for the API's live event stream, which may be in another process.
   stopLiveEvents = publishDeliveryEvents(redis.native, globalEmitter);

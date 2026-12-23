@@ -1,3 +1,4 @@
+import { createConnectionsHandlers } from "./handlers/connections.js";
 import { createTemplatesHandlers } from "./handlers/templates.js";
 import { createUsersHandlers } from "./handlers/users.js";
 import { createNotificationsHandlers } from "./handlers/notifications.js";
@@ -16,6 +17,7 @@ export type { Deps };
 
 export function createHandlers(deps: Deps) {
   return {
+    ...createConnectionsHandlers(deps),
     ...createTemplatesHandlers(deps),
     ...createUsersHandlers(deps),
     ...createNotificationsHandlers(deps),

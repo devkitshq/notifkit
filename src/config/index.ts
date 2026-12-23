@@ -88,6 +88,7 @@ export const baseConfigSchema = z.object({
    * which describe the bind address behind your proxy.
    */
   PUBLIC_URL: z.string().url().optional(),
+  CONNECTION_SECRET: z.string().min(32).optional(),
   /**
    * Signing key for unsubscribe tokens. Rotating it invalidates every
    * unsubscribe link already sitting in someone's inbox, so treat it as

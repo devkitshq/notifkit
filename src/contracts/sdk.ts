@@ -70,6 +70,7 @@ export const UserContactInputSchema = z
   .object({
     channel: ContactChannelSchema,
     target: z.string().min(1),
+    connectionId: z.string().uuid().optional(),
     label: z.string().optional(),
     isPrimary: z.boolean().optional(),
     enabled: z.boolean().optional(),
@@ -290,6 +291,7 @@ export interface UserContactResponse {
   userId: string;
   channel: ContactChannel;
   target: string;
+  connectionId?: string;
   label?: string | null;
   isPrimary?: boolean;
   active?: boolean;

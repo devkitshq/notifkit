@@ -42,6 +42,7 @@ export const NotificationDispatchedPayloadSchema = z.object({
    */
   renderedContent: RenderedContentSchema.optional(),
   destination: z.string().min(1).optional(),
+  connectionId: z.string().uuid().optional(),
   deliveryOptions: DeliveryOptionsSchema,
   fallbackChain: z.array(NotificationChannelSchema).optional(),
   throttleAttemptCount: z.number().int().nonnegative().optional(),

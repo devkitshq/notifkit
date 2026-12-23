@@ -1,3 +1,4 @@
+import { LRUCache } from "@/shared/index.js";
 import type { Redis } from "@/index.js";
 import type { Logger } from "@/logger/index.js";
 
@@ -36,7 +37,7 @@ export class ApiRateLimiter {
   private readonly maxBatchSize: number;
   private readonly logger?: Logger;
   private readonly keyPrefix: string;
-  private readonly leases = new Map<string, ProjectTokenLeaseState>();
+  private readonly leases = new LRUCache<string, ProjectTokenLeaseState>(5000, Infinity);
 
   constructor({
     redis,
@@ -67,7 +68,6 @@ export class ApiRateLimiter {
         inFlightLease: null,
       };
       this.leases.set(projectId, state);
-      this.maybePrune(currentBucket);
     }
 
     // New window: start leasing now so the next request doesn't wait.
@@ -167,16 +167,6 @@ export class ApiRateLimiter {
     inFlightRef = promise;
     state.inFlightLease = promise;
     return promise;
-  }
-
-  private maybePrune(currentBucket: number): void {
-    if (this.leases.size > 2000) {
-      for (const [id, s] of this.leases) {
-        if (currentBucket - s.bucketIndex > 1) {
-          this.leases.delete(id);
-        }
-      }
-    }
   }
 
   clear(): void {

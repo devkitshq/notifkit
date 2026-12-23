@@ -19,6 +19,7 @@ export interface UserContact {
   target: string;
   preferences: Preferences;
   active: boolean;
+  connectionId?: string;
 }
 
 export interface TemplateRecord {

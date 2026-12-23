@@ -369,6 +369,7 @@ export class EngineWorker extends BaseWorker {
           ? [
               {
                 id: enriched.contactId,
+                connectionId: enriched.connectionId,
                 channel: enriched.channel,
                 target: enriched.destination,
                 active: true,
@@ -463,6 +464,7 @@ export class EngineWorker extends BaseWorker {
           templateVariables: enriched.templateVariables,
           aiPrompts: enriched.aiPrompts,
           recipient: enriched.recipient,
+          connectionId: contact.connectionId,
           destination: resolvedDestination,
           deliveryOptions: {
             maxAttempts: 3,
@@ -491,6 +493,7 @@ export class EngineWorker extends BaseWorker {
                 scheduledAt: enriched.scheduledAt,
                 fallbackChain: enriched.fallbackChain,
                 taskId,
+                connectionId: contact.connectionId,
                 destination: resolvedDestination,
                 deliveryHeaders: unsubscribeHeaders,
                 campaignId: enriched.campaignId,
