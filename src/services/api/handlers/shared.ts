@@ -1,3 +1,6 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { projectConnections } from "@/db/schema.js";
+import { HttpError } from "../http.js";
 import type { Logger } from "@/logger/index.js";
 import type { RedisClient } from "@/redis/index.js";
 import type { StreamProducer } from "@/queue/index.js";
@@ -50,6 +53,7 @@ export interface InlineUserLike {
 }
 
 interface ResolvedContact {
+  connectionId?: string;
   channel: ContactChannel;
   target: string;
   label?: string;
@@ -64,6 +68,7 @@ export function contactsOf(user: InlineUserLike): ResolvedContact[] {
   if (user.contacts && Array.isArray(user.contacts)) {
     for (const c of user.contacts) {
       list.push({
+        connectionId: c.connectionId,
         channel: c.channel,
         target: c.target,
         label: c.label,
@@ -93,11 +98,29 @@ export function contactsOf(user: InlineUserLike): ResolvedContact[] {
   return list;
 }
 
+export async function validateConnections(db: Db, projectId: string, contacts: UserContactInput[]) {
+  const ids = contacts.flatMap((c) => (c.connectionId ? [c.connectionId] : []));
+  if (!ids.length) return;
+  const rows = await db
+    .select({ id: projectConnections.id, provider: projectConnections.provider })
+    .from(projectConnections)
+    .where(and(eq(projectConnections.projectId, projectId), inArray(projectConnections.id, ids)));
+  const providers = new Map(rows.map((row) => [row.id, row.provider]));
+  if (contacts.some((c) => c.connectionId && providers.get(c.connectionId) !== c.channel)) {
+    throw new HttpError(400, "invalid_connection");
+  }
+}
+
 export async function persistUsers(
   deps: Deps,
   users: InlineUserLike[],
   projectId: string,
 ): Promise<void> {
+  await validateConnections(
+    deps.db,
+    projectId,
+    users.flatMap((u) => u.contacts ?? []),
+  );
   const usersList = users.map((u) => {
     const primaryEmail = u.email?.[0] ?? u.contacts?.find((c) => c.channel === "email")?.target;
 
@@ -117,6 +140,7 @@ export async function persistUsers(
     for (const c of contactsOf(u)) {
       contactsList.push({
         userId: u.id,
+        connectionId: c.connectionId,
         channel: c.channel,
         target: c.target,
         preferences: c.preferences ?? {},

@@ -13,6 +13,7 @@ import { messageLogs, deliveryOutbox } from "@/db/schema.js";
 import {
   type Deps,
   contactsOf,
+  validateConnections,
   persistUsers,
   invalidateUsers,
   getQueryParam,
@@ -44,6 +45,7 @@ export function createUsersHandlers(deps: Deps) {
     const parsed = UpdateUserSchema.safeParse(await readJsonBody(req));
     if (!parsed.success) return sendValidationError(res, parsed.error);
     const patch = parsed.data;
+    await validateConnections(deps.db, ctx.projectId!, patch.contacts ?? []);
 
     const updated = await deps.userRepo.updatePartial(ctx.projectId!, userId, {
       language: patch.language,
@@ -56,11 +58,14 @@ export function createUsersHandlers(deps: Deps) {
 
     // New contact values in the patch are added (existing ones are kept).
     for (const c of contactsOf({ id: userId, ...patch })) {
-      if (c.preferences) {
-        await deps.contactRepo.upsert(ctx.projectId!, userId, c.channel, c.target, c.preferences);
-      } else {
-        await deps.contactRepo.upsert(ctx.projectId!, userId, c.channel, c.target);
-      }
+      await deps.contactRepo.upsert(
+        ctx.projectId!,
+        userId,
+        c.channel,
+        c.target,
+        c.preferences,
+        c.connectionId,
+      );
     }
     await invalidateUsers(deps, ctx.projectId!, [userId]);
     logger.info({ userId }, "user updated");
@@ -93,9 +98,11 @@ export function createUsersHandlers(deps: Deps) {
     const user = await deps.userRepo.findById(ctx.projectId!, userId);
     if (!user) return sendJson(res, 404, { error: "user_not_found", id: userId });
 
+    await validateConnections(deps.db, ctx.projectId!, [parsed.data].flat());
     if (Array.isArray(parsed.data)) {
       const contactsList = parsed.data.map((c) => ({
         userId,
+        connectionId: c.connectionId,
         channel: c.channel,
         target: c.target,
         preferences: c.preferences ?? {},
@@ -114,6 +121,7 @@ export function createUsersHandlers(deps: Deps) {
         parsed.data.channel,
         parsed.data.target,
         parsed.data.preferences ?? {},
+        parsed.data.connectionId,
       );
       await invalidateUsers(deps, ctx.projectId!, [userId]);
       logger.info({ userId, channel: parsed.data.channel }, "contact added");

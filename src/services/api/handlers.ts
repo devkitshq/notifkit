@@ -1,3 +1,4 @@
+import { createConnectionHandlers } from "./handlers/connections.js";
 import { createTemplatesHandlers } from "./handlers/templates.js";
 import { createUsersHandlers } from "./handlers/users.js";
 import { createNotificationsHandlers } from "./handlers/notifications.js";
@@ -14,8 +15,9 @@ import type { Deps } from "./handlers/shared.js";
 
 export type { Deps };
 
-export function createHandlers(deps: Deps) {
+export function createHandlers(deps: Deps, connectionSecret?: string) {
   return {
+    ...createConnectionHandlers(deps, connectionSecret),
     ...createTemplatesHandlers(deps),
     ...createUsersHandlers(deps),
     ...createNotificationsHandlers(deps),

@@ -68,6 +68,7 @@ const PHONE_CHANNELS = new Set(["sms", "whatsapp"]);
 
 export const UserContactInputSchema = z
   .object({
+    connectionId: z.string().uuid().optional(),
     channel: ContactChannelSchema,
     target: z.string().min(1),
     label: z.string().optional(),
@@ -286,6 +287,7 @@ export type UpdateProjectInput = z.infer<typeof UpdateProjectSchema>;
 // Response Entities
 
 export interface UserContactResponse {
+  connectionId?: string;
   id: string;
   userId: string;
   channel: ContactChannel;

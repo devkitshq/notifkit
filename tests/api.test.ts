@@ -360,8 +360,25 @@ describe("API Handlers", () => {
       "usr_456",
       "sms",
       "+1112223333",
+      undefined,
+      undefined,
     );
   });
+
+  it.each(["connect", "listConnections", "listDestinations", "deleteConnection"] as const)(
+    "requires CONNECTION_SECRET for %s",
+    async (name) => {
+      await expect(
+        handlers[name](createMockReq({}), createMockRes(), {
+          params: {},
+          query: new URLSearchParams(),
+        }),
+      ).rejects.toMatchObject({
+        status: 503,
+        message: expect.stringContaining("CONNECTION_SECRET"),
+      });
+    },
+  );
 
   it("addContact (addUserContact)", async () => {
     const req = createMockReq({
@@ -383,7 +400,8 @@ describe("API Handlers", () => {
       "usr_456",
       "email",
       "bob.personal@example.com",
-      expect.any(Object), // the preferences object
+      expect.any(Object),
+      undefined,
     );
   });
 

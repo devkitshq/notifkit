@@ -181,7 +181,7 @@ export async function startApiServer() {
     adminUserRepo,
     db,
   };
-  h = createHandlers(deps);
+  h = createHandlers(deps, config.CONNECTION_SECRET);
   // Created per start, so a restart in the same process starts with no cached health.
   const { handleHealth, handleMetrics, handleLive, handleReady } = createHealthHandlers({
     redis,
@@ -198,6 +198,10 @@ export async function startApiServer() {
     .get("/v1/templates", h.listTemplates)
     .get("/v1/templates/:id", h.getTemplate)
     .delete("/v1/templates/:id", h.deleteTemplate)
+    .post("/v1/connections/:provider", h.connect)
+    .get("/v1/connections", h.listConnections)
+    .get("/v1/connections/:id/destinations", h.listDestinations)
+    .delete("/v1/connections/:id", h.deleteConnection)
     .post("/v1/users", h.addUser)
     .get("/v1/users", h.listUsers)
     .get("/v1/users/:id", h.getUser)
