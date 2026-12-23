@@ -2826,6 +2826,17 @@ describe("SlackTransport (Slack Provider)", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["invalid_auth", "token_revoked", "account_inactive"])(
+    "marks a connected workspace broken on %s",
+    async (error) => {
+      stubSlackApi({ ok: false, error });
+      const result = await new SlackTransport({ botToken: SLACK_BOT_TOKEN }).send(
+        slackTask({ connectionId: "workspace" }),
+      );
+      expect(result).toEqual({ success: false, brokenConnection: true, retryable: false, error });
+    },
+  );
+
   it("exposes the dedicated slack channel", () => {
     expect(new SlackTransport().channel).toBe("slack");
   });
@@ -2850,16 +2861,18 @@ describe("SlackTransport (Slack Provider)", () => {
   });
 
   it.each([
-    ["clientId", { clientId: "123.456" }],
-    ["clientSecret", { clientSecret: "shhh" }],
-  ])("warns when %s arrives without a usable token", (_label, opts) => {
+    ["clientSecret", { clientId: "123.456" }],
+    ["clientId", { clientSecret: "shhh" }],
+    ["clientSecret", { clientId: "123.456", botToken: SLACK_BOT_TOKEN }],
+    ["clientId", { clientSecret: "shhh", token: SLACK_BOT_TOKEN }],
+  ])("warns when OAuth configuration is missing %s (case %#)", (missing, opts) => {
     const log = logger();
 
     new SlackTransport({ ...opts, appId: "A123", logger: log });
 
     expect(log.warn).toHaveBeenCalledWith(
       { appId: "A123" },
-      expect.stringContaining("clientId/clientSecret authenticate Slack's OAuth install flow"),
+      expect.stringContaining(`Missing ${missing}.`),
     );
   });
 

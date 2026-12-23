@@ -17,6 +17,8 @@ const INVALID_DESTINATION_ERRORS = new Set([
   "not_in_channel",
 ]);
 
+const DEAD_TOKEN_ERRORS = new Set(["invalid_auth", "token_revoked", "account_inactive"]);
+
 // The chat.postMessage errors a later attempt can get past. The Web API
 // answers nearly every error with HTTP 200 and a code, so the code, not the
 // status, says whether to try again; every other code (a bad token, a
@@ -57,14 +59,6 @@ export interface SlackTransportOptions {
    * registered. Has no effect on how messages are authenticated or sent.
    */
   appId?: string;
-  /**
-   * `clientId`/`clientSecret` authenticate Slack's OAuth *install* flow —
-   * exchanging a workspace admin's "Add to Slack" click for a token. They
-   * cannot authenticate a `chat.postMessage` call on their own, so passing
-   * them here without a `botToken`/`token` almost always means the OAuth
-   * exchange hasn't happened yet. Accepted so that case logs one clear
-   * warning instead of a confusing 401 on every send.
-   */
   clientId?: string;
   clientSecret?: string;
   logger?: Logger;
@@ -72,6 +66,7 @@ export interface SlackTransportOptions {
 }
 
 export class SlackTransport implements Transport {
+  readonly connection: NonNullable<Transport["connection"]>;
   readonly channel = "slack" as const;
   readonly limits?: { limit: number; windowSeconds: number };
 
@@ -99,12 +94,81 @@ export class SlackTransport implements Transport {
     this.logger = logger;
     this.limits = limits;
 
-    if ((clientId || clientSecret) && !this.botToken) {
+    this.connection = {
+      async connect({ code, redirectUri }) {
+        if (!clientId || !clientSecret)
+          throw new Error("Missing Slack OAuth credentials", {
+            cause: "missing_oauth_credentials",
+          });
+        const response = await fetch("https://slack.com/api/oauth.v2.access", {
+          method: "POST",
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            code,
+            redirect_uri: redirectUri,
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        const body = (await response.json()) as {
+          ok: boolean;
+          error?: string;
+          team?: { id: string; name: string };
+          bot_user_id?: string;
+          access_token?: string;
+        };
+        if (
+          !response.ok ||
+          !body.ok ||
+          !body.team?.id ||
+          !body.team.name ||
+          !body.bot_user_id ||
+          !body.access_token
+        )
+          throw new Error("Slack install failed", {
+            cause: body.error ?? (response.ok ? "invalid_response" : `http_${response.status}`),
+          });
+        return {
+          teamId: body.team.id,
+          displayName: body.team.name,
+          botUserId: body.bot_user_id,
+          credentials: { botToken: body.access_token },
+        };
+      },
+      build: ({ botToken }) => new SlackTransport({ botToken, appId, logger, limits }),
+      async destinations({ botToken }, cursor) {
+        const url = new URL("https://slack.com/api/conversations.list");
+        url.searchParams.set("types", "public_channel,private_channel");
+        url.searchParams.set("exclude_archived", "true");
+        if (cursor) url.searchParams.set("cursor", cursor);
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${botToken}` },
+          signal: AbortSignal.timeout(10000),
+        });
+        const body = (await response.json()) as {
+          ok: boolean;
+          error?: string;
+          channels?: { id: string; name: string }[];
+          response_metadata?: { next_cursor?: string };
+        };
+        if (!body.ok && body.error && DEAD_TOKEN_ERRORS.has(body.error)) {
+          return { brokenConnection: true as const, error: body.error };
+        }
+        if (!response.ok || !body.ok || !body.channels)
+          throw new Error("Slack channel listing failed", {
+            cause: body.error ?? (response.ok ? "invalid_response" : `http_${response.status}`),
+          });
+        return {
+          destinations: body.channels.map(({ id, name }) => ({ id, name })),
+          nextCursor: body.response_metadata?.next_cursor || undefined,
+        };
+      },
+    };
+
+    if (!!clientId !== !!clientSecret) {
       this.logger?.warn(
         { appId },
-        "SlackTransport received clientId/clientSecret but no botToken/token. " +
-          "clientId/clientSecret authenticate Slack's OAuth install flow, not chat.postMessage " +
-          "sends — exchange them for a token first, then pass it as `botToken` (or `token`).",
+        `Slack OAuth installation requires both clientId and clientSecret. Missing ${clientId ? "clientSecret" : "clientId"}.`,
       );
     }
   }
@@ -143,6 +207,12 @@ export class SlackTransport implements Transport {
       (subject && text ? `*${subject}*\n${text}` : text || subject) || "New notification";
 
     if (destination.startsWith(INCOMING_WEBHOOK_PREFIX)) {
+      if (task.connectionId)
+        return {
+          success: false,
+          retryable: false,
+          error: "A Slack connection requires a channel or user ID",
+        };
       return this.sendViaIncomingWebhook(destination, fallbackText, blocks, task);
     }
 
@@ -184,6 +254,9 @@ export class SlackTransport implements Transport {
       };
 
       if (!body.ok) {
+        if (task.connectionId && body.error && DEAD_TOKEN_ERRORS.has(body.error)) {
+          return { success: false, retryable: false, brokenConnection: true, error: body.error };
+        }
         const invalidToken = INVALID_DESTINATION_ERRORS.has(body.error ?? "");
         this.logger?.warn(
           { taskId: task.taskId, appId: this.appId, error: body.error, invalidToken },
