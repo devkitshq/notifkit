@@ -42,6 +42,7 @@ export type StreamName = (typeof STREAMS)[keyof typeof STREAMS];
  */
 export const PUBSUB_CHANNELS = {
   /** Payload: `{projectId}:{templateId}`. */
+  CONNECTION_INVALIDATED: "connection.invalidated",
   TEMPLATE_INVALIDATED: "template.invalidated",
   /** Payload: `{projectId}`. Published when project settings change. */
   PROJECT_INVALIDATED: "project.invalidated",

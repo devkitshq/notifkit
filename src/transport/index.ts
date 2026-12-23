@@ -7,6 +7,7 @@ export interface DeliveryResult {
   success: boolean;
   providerMessageId?: string;
   invalidToken?: boolean;
+  brokenConnection?: boolean;
   error?: string;
   /**
    * `false` marks a failure another attempt cannot fix — a malformed address,
@@ -45,6 +46,25 @@ export interface WebhookEvent {
 }
 
 export interface Transport {
+  connection?: {
+    connect(input: { code: string; redirectUri: string }): Promise<{
+      teamId: string;
+      botUserId: string;
+      displayName: string;
+      credentials: Record<string, string>;
+    }>;
+    build(credentials: Record<string, string>): Transport;
+    destinations(
+      credentials: Record<string, string>,
+      cursor?: string,
+    ): Promise<
+      | {
+          destinations: { id: string; name: string }[];
+          nextCursor?: string;
+        }
+      | { brokenConnection: true; error: string }
+    >;
+  };
   readonly channel: NotificationChannel;
   readonly limits?: { limit: number; windowSeconds: number };
   send(task: NotificationDispatchedPayload): Promise<DeliveryResult>;
