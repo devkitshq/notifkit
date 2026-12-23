@@ -13,13 +13,13 @@ export interface UserRecord extends UserProfile {
 }
 
 export interface UserContact {
-  connectionId?: string;
   id: string; // uuid
   userId: string; // externalId
   channel: ContactChannel;
   target: string;
   preferences: Preferences;
   active: boolean;
+  connectionId?: string;
 }
 
 export interface TemplateRecord {

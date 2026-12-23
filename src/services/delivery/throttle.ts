@@ -1,4 +1,3 @@
-import { LRUCache } from "@/shared/index.js";
 import type { Redis } from "ioredis";
 import { ApiRateLimiter } from "@/rate-limiter/index.js";
 
@@ -18,7 +17,7 @@ export interface ThrottleResult {
  * limiter already makes.
  */
 export class ProviderThrottle {
-  private readonly limiters = new LRUCache<number, ApiRateLimiter>(100, Infinity);
+  private readonly limiters = new Map<number, ApiRateLimiter>();
 
   constructor(
     private readonly redis: Redis,

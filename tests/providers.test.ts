@@ -3123,6 +3123,16 @@ describe("SlackTransport (Slack Provider)", () => {
   describe("incoming webhooks", () => {
     const hookTask = () => slackTask({ destination: HOOK_URL });
 
+    it("rejects an incoming webhook on a connected task before sending", async () => {
+      const fetchMock = stubSlackHook("ok");
+      const result = await new SlackTransport({ botToken: SLACK_BOT_TOKEN }).send(
+        slackTask({ destination: HOOK_URL, connectionId: "workspace" }),
+      );
+
+      expect(result).toMatchObject({ success: false, retryable: false });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it("posts the message unauthenticated and synthesises a message id", async () => {
       const fetchMock = stubSlackHook("ok");
 

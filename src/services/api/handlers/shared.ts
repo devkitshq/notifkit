@@ -20,7 +20,6 @@ import type { Db } from "@/db/index.js";
 
 export interface Deps {
   logger: Logger;
-  connectionSecret?: string;
   redis: RedisClient;
   producers: Record<string, StreamProducer>;
   userRepo: UserRepository;
@@ -33,6 +32,7 @@ export interface Deps {
   db: Db;
   /** Delivery outcomes for GET /v1/events/stream. */
   liveEvents: LiveDeliveryEvents;
+  connectionSecret?: string;
 }
 
 // email/phone/pushToken arrive normalised to string[] by Zod.

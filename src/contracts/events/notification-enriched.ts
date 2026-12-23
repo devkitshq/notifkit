@@ -48,8 +48,8 @@ export const NotificationEnrichedPayloadSchema = z.object({
    * AI worker, which carry a recipient but no resolved contact.
    */
   contactId: z.string().min(1).optional(),
-  connectionId: z.string().uuid().optional(),
   destination: z.string().min(1).optional(),
+  connectionId: z.string().uuid().optional(),
   /** Campaign this message belongs to, carried from the originating request. */
   campaignId: z.string().min(1).max(128).optional(),
   /** Workflow instance whose step sent this, carried to the delivery log. */

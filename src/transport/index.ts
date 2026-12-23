@@ -46,25 +46,6 @@ export interface WebhookEvent {
 }
 
 export interface Transport {
-  connection?: {
-    connect(input: { code: string; redirectUri: string }): Promise<{
-      teamId: string;
-      botUserId: string;
-      displayName: string;
-      credentials: Record<string, string>;
-    }>;
-    build(credentials: Record<string, string>): Transport;
-    destinations(
-      credentials: Record<string, string>,
-      cursor?: string,
-    ): Promise<
-      | {
-          destinations: { id: string; name: string }[];
-          nextCursor?: string;
-        }
-      | { brokenConnection: true; error: string }
-    >;
-  };
   readonly channel: NotificationChannel;
   readonly limits?: { limit: number; windowSeconds: number };
   send(task: NotificationDispatchedPayload): Promise<DeliveryResult>;
@@ -98,6 +79,26 @@ export interface Transport {
     rawBody?: string,
     headers?: Record<string, string | string[] | undefined>,
   ) => Promise<WebhookEvent[]>;
+
+  connection?: {
+    connect(input: { code: string; redirectUri: string }): Promise<{
+      teamId: string;
+      botUserId: string;
+      displayName: string;
+      credentials: Record<string, string>;
+    }>;
+    build(credentials: Record<string, string>): Transport;
+    destinations(
+      credentials: Record<string, string>,
+      cursor?: string,
+    ): Promise<
+      | {
+          destinations: { id: string; name: string }[];
+          nextCursor?: string;
+        }
+      | { brokenConnection: true; error: string }
+    >;
+  };
 }
 
 class TransportRegistry {

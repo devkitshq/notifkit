@@ -41,8 +41,8 @@ export const NotificationDispatchedPayloadSchema = z.object({
    * still sends it pre-rendered, since its variables are generated.
    */
   renderedContent: RenderedContentSchema.optional(),
-  connectionId: z.string().uuid().optional(),
   destination: z.string().min(1).optional(),
+  connectionId: z.string().uuid().optional(),
   deliveryOptions: DeliveryOptionsSchema,
   fallbackChain: z.array(NotificationChannelSchema).optional(),
   throttleAttemptCount: z.number().int().nonnegative().optional(),

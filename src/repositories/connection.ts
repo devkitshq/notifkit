@@ -67,7 +67,7 @@ export async function markConnectionBroken(
 
 interface Installed {
   transport: Transport;
-  markBroken(): Promise<{ replaced: boolean }>;
+  markBrokenAndCheckForReplacement(): Promise<boolean>;
 }
 
 export class ConnectionCache {
@@ -127,7 +127,7 @@ export class ConnectionCache {
     if (!row) return;
     return {
       transport: hook.build(decryptCredentials(this.secret, projectId, row.ciphertext)),
-      markBroken: async () => {
+      markBrokenAndCheckForReplacement: async () => {
         const updated = await markConnectionBroken(
           this.db,
           this.redis,
@@ -137,11 +137,8 @@ export class ConnectionCache {
           row.ciphertext,
         );
         this.invalidate(cacheKey);
-        if (!updated) {
-          const replacement = await this.resolve(projectId, provider, id, hook);
-          return { replaced: !!replacement };
-        }
-        return { replaced: false };
+        if (updated) return false;
+        return !!(await this.resolve(projectId, provider, id, hook));
       },
     };
   }

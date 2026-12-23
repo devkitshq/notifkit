@@ -66,9 +66,9 @@ export interface SlackTransportOptions {
 }
 
 export class SlackTransport implements Transport {
-  readonly connection: NonNullable<Transport["connection"]>;
   readonly channel = "slack" as const;
   readonly limits?: { limit: number; windowSeconds: number };
+  readonly connection: NonNullable<Transport["connection"]>;
 
   private readonly botToken?: string;
   private readonly webhookUrl?: string;

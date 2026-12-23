@@ -439,8 +439,7 @@ export class DeliveryWorker extends BaseWorker {
         : undefined;
     const budget = task.connectionId ?? task.channel;
     if (task.connectionId) registered = installed ? [installed.transport] : [];
-    if (!task.connectionId && task.channel === "in-app" && registered.length === 0)
-      registered = [this.inbox];
+    else if (task.channel === "in-app" && registered.length === 0) registered = [this.inbox];
     // Only the providers that can read this address: one that can't would call
     // it dead (FCM with a Web Push subscription) and deactivate the contact.
     const transports: any[] = registered.filter((t) => t.accepts?.(task.destination ?? "") ?? true);
@@ -619,8 +618,7 @@ export class DeliveryWorker extends BaseWorker {
       }
 
       if (result.brokenConnection && installed) {
-        const { replaced } = await installed.markBroken();
-        result.retryable = replaced;
+        result.retryable = await installed.markBrokenAndCheckForReplacement();
       }
 
       if (isPush && result.invalidToken) {
