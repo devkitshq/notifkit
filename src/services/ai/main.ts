@@ -220,6 +220,7 @@ export class AiWorker extends BaseWorker {
         aiPrompts: pending.aiPrompts,
         recipient: pending.recipient,
         renderedContent: rendered,
+        connectionId: pending.connectionId,
         destination: resolvedDestination,
         deliveryOptions: {
           maxAttempts: 3,

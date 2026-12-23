@@ -21,6 +21,7 @@ export const NotificationAiPendingPayloadSchema = z.object({
    */
   taskId: z.string().min(1).optional(),
   /** The contact address the engine resolved and cleared against suppressions. */
+  connectionId: z.string().uuid().optional(),
   destination: z.string().min(1).optional(),
   /** Headers for the provider, e.g. one-click unsubscribe. */
   deliveryHeaders: z.record(z.string(), z.string()).optional(),

@@ -207,6 +207,19 @@ describe("DeliveryWorker", () => {
     preferences: { optedOut: false, channels: [] },
   };
 
+  it("explains missing connection configuration without sending globally", async () => {
+    const send = vi.fn();
+    mockTransportRegistry.getAll.mockReturnValue([{ send, connection: {} }]);
+    await worker.process(
+      dispatched({ channel: "slack", connectionId: "123e4567-e89b-12d3-a456-426614174009" }) as any,
+    );
+    expect(send).not.toHaveBeenCalled();
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "slack" }),
+      expect.stringContaining("CONNECTION_SECRET"),
+    );
+  });
+
   it("skips a message whose payload does not match the dispatched contract", async () => {
     mockTransportRegistry.getAll.mockReturnValue([{ send: vi.fn() }]);
 
@@ -1136,6 +1149,15 @@ describe("DeliveryWorker", () => {
       await attempt(dispatched());
 
       // The sixth task never reached the provider — that is the whole point.
+      expect(flaky.send).toHaveBeenCalledTimes(5);
+    });
+
+    it("keeps consecutive failures across the five-minute cache boundary", async () => {
+      const flaky = new FlakyTransport();
+      mockTransportRegistry.getAll.mockReturnValue([flaky]);
+      await attempt(dispatched());
+      nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000);
+      for (let i = 0; i < 5; i++) await attempt(dispatched());
       expect(flaky.send).toHaveBeenCalledTimes(5);
     });
 
