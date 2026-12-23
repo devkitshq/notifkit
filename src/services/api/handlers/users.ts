@@ -98,7 +98,8 @@ export function createUsersHandlers(deps: Deps) {
     const user = await deps.userRepo.findById(ctx.projectId!, userId);
     if (!user) return sendJson(res, 404, { error: "user_not_found", id: userId });
 
-    await validateConnections(deps.db, ctx.projectId!, [parsed.data].flat());
+    const contacts = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
+    await validateConnections(deps.db, ctx.projectId!, contacts);
     if (Array.isArray(parsed.data)) {
       const contactsList = parsed.data.map((c) => ({
         userId,

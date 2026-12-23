@@ -1,4 +1,4 @@
-import { LRUCache } from "@/shared/cache.js";
+import { LRUCache } from "@/shared/index.js";
 import type { Redis } from "ioredis";
 import { ApiRateLimiter } from "@/rate-limiter/index.js";
 

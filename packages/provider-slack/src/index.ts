@@ -108,7 +108,7 @@ export class SlackTransport implements Transport {
             code,
             redirect_uri: redirectUri,
           }),
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(10_000),
         });
         const body = (await response.json()) as {
           ok: boolean;
@@ -143,7 +143,7 @@ export class SlackTransport implements Transport {
         if (cursor) url.searchParams.set("cursor", cursor);
         const response = await fetch(url, {
           headers: { Authorization: `Bearer ${botToken}` },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(10_000),
         });
         const body = (await response.json()) as {
           ok: boolean;

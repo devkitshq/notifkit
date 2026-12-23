@@ -1,9 +1,10 @@
+import { Readable } from "node:stream";
 import { expect, it, vi } from "vitest";
 import type { Redis } from "ioredis";
 import type { Db } from "@/db/index.js";
 import { ConnectionCache, connectionKey, encryptCredentials } from "@/repositories/connection.js";
 import { SlackTransport } from "../packages/provider-slack/src/index.js";
-import { createConnectionHandlers } from "@/services/api/handlers/connections.js";
+import { createConnectionsHandlers } from "@/services/api/handlers/connections.js";
 import type { Deps } from "@/services/api/handlers/shared.js";
 import { transportRegistry } from "@/transport/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -50,6 +51,7 @@ it.each(["connect", "listDestinations"] as const)(
   async (operation) => {
     const warn = vi.fn();
     const deps = {
+      connectionSecret: secret,
       logger: { warn },
       db: database(vi.fn().mockResolvedValue([{ provider: "slack", credentials }])),
     } as unknown as Deps;
@@ -60,18 +62,10 @@ it.each(["connect", "listDestinations"] as const)(
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(Response.json({ ok: false, error: reason, access_token: "test-token" }));
     try {
-      const req = {
-        on(event: string, cb: (chunk?: Buffer) => void) {
-          if (event === "data")
-            cb(
-              Buffer.from(
-                JSON.stringify({ code: "private-code", redirectUri: "https://example.org/oauth" }),
-              ),
-            );
-          if (event === "end") cb();
-        },
-      } as IncomingMessage;
-      const handler = createConnectionHandlers(deps, secret)[operation];
+      const req = Readable.from([
+        JSON.stringify({ code: "private-code", redirectUri: "https://example.org/oauth" }),
+      ]) as IncomingMessage;
+      const handler = createConnectionsHandlers(deps)[operation];
       await expect(
         handler(req, {} as ServerResponse, {
           projectId,

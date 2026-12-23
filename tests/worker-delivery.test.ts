@@ -211,7 +211,7 @@ describe("DeliveryWorker", () => {
     const send = vi.fn();
     mockTransportRegistry.getAll.mockReturnValue([{ send, connection: {} }]);
     await worker.process(
-      dispatched({ channel: "slack", connectionId: "123e4567-e89b-12d3-a456-426614174009" }) as any,
+      dispatched({ channel: "slack", connectionId: "123e4567-e89b-12d3-a456-426614174009" }),
     );
     expect(send).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledWith(

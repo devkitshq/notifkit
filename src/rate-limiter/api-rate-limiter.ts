@@ -1,4 +1,4 @@
-import { LRUCache } from "@/shared/cache.js";
+import { LRUCache } from "@/shared/index.js";
 import type { Redis } from "@/index.js";
 import type { Logger } from "@/logger/index.js";
 

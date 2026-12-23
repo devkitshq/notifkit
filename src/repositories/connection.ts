@@ -5,7 +5,7 @@ import { projectConnections as connections } from "@/db/schema.js";
 import type { Redis } from "ioredis";
 import { PUBSUB_CHANNELS, type NotificationChannel } from "@/contracts/index.js";
 import type { Transport } from "@/transport/index.js";
-import { LRUCache } from "@/shared/cache.js";
+import { LRUCache } from "@/shared/index.js";
 
 function key(secret: string) {
   return createHash("sha256").update(secret).digest();

@@ -13,18 +13,14 @@ import type {
   SegmentRepository,
   AdminUserRepository,
 } from "@/repositories/index.js";
-import {
-  PUBSUB_CHANNELS,
-  type Preferences,
-  type UserContactInput,
-  type ContactChannel,
-} from "@/contracts/index.js";
+import { PUBSUB_CHANNELS, type Preferences, type UserContactInput } from "@/contracts/index.js";
 import type { RouteContext } from "../router.js";
 import type { LiveDeliveryEvents } from "../live-events.js";
 import type { Db } from "@/db/index.js";
 
 export interface Deps {
   logger: Logger;
+  connectionSecret?: string;
   redis: RedisClient;
   producers: Record<string, StreamProducer>;
   userRepo: UserRepository;
@@ -52,32 +48,8 @@ export interface InlineUserLike {
   preferences?: Preferences;
 }
 
-interface ResolvedContact {
-  connectionId?: string;
-  channel: ContactChannel;
-  target: string;
-  label?: string;
-  isPrimary?: boolean;
-  enabled?: boolean;
-  preferences?: Preferences;
-}
-
-export function contactsOf(user: InlineUserLike): ResolvedContact[] {
-  const list: ResolvedContact[] = [];
-
-  if (user.contacts && Array.isArray(user.contacts)) {
-    for (const c of user.contacts) {
-      list.push({
-        connectionId: c.connectionId,
-        channel: c.channel,
-        target: c.target,
-        label: c.label,
-        isPrimary: c.isPrimary,
-        enabled: c.enabled,
-        preferences: c.preferences,
-      });
-    }
-  }
+export function contactsOf(user: InlineUserLike): UserContactInput[] {
+  const list = [...(user.contacts ?? [])];
 
   if (user.email) {
     for (const target of user.email) {
@@ -135,7 +107,7 @@ export async function persistUsers(
     };
   });
 
-  const contactsList: any[] = [];
+  const contactsList: (UserContactInput & { userId: string })[] = [];
   for (const u of users) {
     for (const c of contactsOf(u)) {
       contactsList.push({

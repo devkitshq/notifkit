@@ -22,7 +22,6 @@ import {
 import { upsertOutboxProviderIds } from "@/db/bulk.js";
 import type { Db } from "@/db/index.js";
 import { ConnectionCache } from "@/repositories/connection.js";
-import { LRUCache } from "@/shared/cache.js";
 import { scheduledPayloads } from "@/db/schema.js";
 import { sql as drizzleSql } from "drizzle-orm";
 import { ContactRepository, IdempotencyGuard, TemplateRepository } from "@/index.js";
@@ -38,7 +37,7 @@ import {
   shutdownWorker,
   uniqueConsumerId,
 } from "@/workers/bootstrap.js";
-import { BatchProcessor, CircuitBreaker } from "@/shared/index.js";
+import { BatchProcessor, CircuitBreaker, LRUCache } from "@/shared/index.js";
 import { publishDeliveryEvents } from "./live-events.js";
 import { ProviderThrottle } from "./throttle.js";
 import { metrics } from "@/metrics/index.js";
@@ -122,7 +121,7 @@ export class DeliveryWorker extends BaseWorker {
   private eventProcessor: BatchProcessor<any, void>;
   private outboxUpdateProcessor: BatchProcessor<any, void>;
   private readonly connections?: ConnectionCache;
-  private breakers = new LRUCache<string, CircuitBreaker>(2000, Infinity);
+  private readonly breakers = new LRUCache<string, CircuitBreaker>(2000, Infinity);
   private readonly providerThrottle: ProviderThrottle;
   private readonly templateCache?: TemplateCache;
   private readonly inbox: InAppTransport;
